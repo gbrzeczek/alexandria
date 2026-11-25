@@ -1,0 +1,59 @@
+# AGENTS.md
+
+Instructions for coding agents working in the **Alexandria** repository.
+
+## Project Context
+
+Alexandria is a self-hosted, single-operator, multi-library ebook manager (FastAPI + SQLite + Vue 3 in a single Docker container). Read [SPEC.md](./SPEC.md) before designing or implementing features.
+
+## Tech Stack
+
+- **Backend (`backend/`):** Python 3.12+, FastAPI, Pydantic v2, SQLAlchemy 2.x, Alembic, SQLite (WAL + FTS5), `pymupdf`, `pdfplumber`, `ebooklib`, `lxml`, `beautifulsoup4`, `Pillow`, `httpx`, `openai`, Calibre CLI (`ebook-convert`).
+- **Frontend (`frontend/`):** Vue 3 (`<script setup lang="ts">`), TypeScript (strict), Vite, Pinia, Vue Router, Tailwind CSS, `epubjs`.
+- **Container:** Multi-stage `Dockerfile` + `docker-compose.yml` mounting persistent `/data`.
+
+## Architectural Invariants (Do Not Violate)
+
+1. **Originals are immutable:** Never modify, overwrite, or delete `original.<ext>` during conversion, sanitization, or metadata write-back. All derived outputs go to `book.epub` / `cover.webp`.
+2. **Asset deduplication vs. library isolation:** Physical files live in `book_assets` keyed by `original_sha256` under `/data/files/<sha256>/`. Library-specific state (folders, metadata edits, favorites, reading progress, send logs) lives in `books` scoped by `library_id`. Never delete an asset on disk while another `books` row still references it.
+3. **EPUB UTF-8 & Kindle safety:** Always pass generated or modified EPUBs through the EPUB sanitizer so all XHTML spine documents declare UTF-8 (`<?xml version="1.0" encoding="utf-8"?>` and `<meta charset="utf-8"/>`). Polish diacritics (`ą ć ę ł ń ó ś ź ż`) must round-trip cleanly without mojibake.
+4. **Bounded background execution:** Never run conversions, external scraping/API enrichment, or SMTP delivery synchronously inside FastAPI request handlers. Enqueue work in the SQLite `jobs` table and execute via the bounded worker (default concurrency = 1).
+5. **Sandboxed agentic PDF conversion:** Agentic rescue scripts must run in a subprocess with an isolated temporary working directory, strict wall-clock timeout, bounded iteration/token budget, and no writes outside the temp directory.
+6. **Provider-agnostic BYOK AI:** Use standard OpenAI-compatible client configuration (`base_url`, `api_key`, `model`) so prepaid providers (DeepSeek, OpenRouter, Gemini, OpenAI, etc.) work without provider lock-in. Keep Text and Vision model configs separable.
+7. **Secrets handling:** Never hardcode, log, or return raw secrets (SMTP passwords, AI API keys). Encrypt secrets at rest in SQLite `settings` and mask them in API responses.
+8. **External metadata politeness:** Cache external lookups (Biblioteka Narodowa, Lubimyczytać, Google Books, Open Library) and respect rate limits and timeouts so enrichment failures degrade gracefully.
+
+## Coding Conventions
+
+### Backend (`backend/`)
+- Use Python type annotations everywhere; validate all API payloads with Pydantic v2 schemas.
+- Keep route handlers thin — put business logic in `backend/app/services/`.
+- Use Alembic migrations for all schema changes (never rely on `create_all` in production paths).
+- Run `ruff` (lint + format) and `pytest` after backend changes.
+- Write unit tests for parsers, EPUB sanitization (including Polish diacritics), deduplication, and job queue transitions; mock external HTTP, SMTP, and LLM calls in tests.
+
+### Frontend (`frontend/`)
+- Use Vue 3 Composition API with `<script setup lang="ts">` and strict TypeScript types.
+- Centralize HTTP calls in `frontend/src/api/` with shared TypeScript interfaces matching backend schemas.
+- Run typecheck (`vue-tsc --noEmit`), build (`npm run build`), and tests after frontend changes.
+
+## Standard Commands
+
+Update these commands once `pyproject.toml` and `package.json` are scaffolded:
+
+```bash
+# Backend
+cd backend && uv run ruff check . && uv run pytest
+
+# Frontend
+cd frontend && npm run typecheck && npm run build
+
+# Docker
+docker compose build
+```
+
+## Working Guidelines
+
+- Follow the milestone order in `SPEC.md` unless instructed otherwise.
+- Keep commits focused and atomic; do not commit `.env`, SQLite databases, or `/data` files.
+- When updating the schema, API surface, or architectural conventions, keep `SPEC.md` and `AGENTS.md` in sync.
