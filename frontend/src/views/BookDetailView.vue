@@ -16,6 +16,7 @@ import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import HintTip from '@/components/HintTip.vue'
 import InfoTip from '@/components/InfoTip.vue'
 import MoveCopyDialog, { type MoveCopyMode } from '@/components/MoveCopyDialog.vue'
+import NavToggle from '@/components/NavToggle.vue'
 import { formatBytes, formatDate, languageName } from '@/lib/format'
 import { useBooksStore } from '@/stores/books'
 import { useFoldersStore } from '@/stores/folders'
@@ -181,8 +182,9 @@ function back() {
 </script>
 
 <template>
-  <article class="px-14 pb-24 pt-7 max-md:px-4">
+  <article class="px-14 pb-24 pt-7 max-md:px-4 max-md:pt-4">
     <nav class="flex items-center gap-2 text-[13px] text-ink-muted" aria-label="Breadcrumb">
+      <NavToggle />
       <button type="button" class="-ml-2 flex h-7 w-7 rotate-180 items-center justify-center hover:text-ink" aria-label="Back" @click="back">
         <AppIcon name="chevron" :size="14" />
       </button>
@@ -258,7 +260,7 @@ function back() {
 
         <template v-else>
           <div class="flex items-start gap-4">
-            <h1 class="font-display flex-1 text-[46px] font-normal leading-[1.05] text-ink">{{ summary.title }}</h1>
+            <h1 class="font-display flex-1 text-[46px] font-normal leading-[1.05] text-ink max-sm:text-[34px]">{{ summary.title }}</h1>
             <button
               type="button"
               class="-mr-2 mt-1 flex h-11 w-11 items-center justify-center text-accent"

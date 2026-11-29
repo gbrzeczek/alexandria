@@ -8,6 +8,7 @@ import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import CoverGrid, { type GridSection } from '@/components/CoverGrid.vue'
 import FilterMenu from '@/components/FilterMenu.vue'
 import MoveCopyDialog, { type MoveCopyMode } from '@/components/MoveCopyDialog.vue'
+import NavToggle from '@/components/NavToggle.vue'
 import SearchControl from '@/components/SearchControl.vue'
 import SelectionBar from '@/components/SelectionBar.vue'
 import SortMenu from '@/components/SortMenu.vue'
@@ -262,8 +263,9 @@ onActivated(() => {
   >
     <header
       ref="toolbar"
-      class="sticky top-0 z-20 -mx-14 flex items-end gap-6 bg-ground px-14 pb-4 pt-7 max-md:-mx-4 max-md:px-4"
+      class="sticky top-0 z-20 -mx-14 flex flex-wrap items-end gap-x-6 gap-y-2 max-sm:gap-x-2 bg-ground px-14 pb-4 pt-7 max-md:-mx-4 max-md:px-4 max-md:pt-4"
     >
+      <NavToggle class="mb-1.5 self-end" />
       <div class="min-w-0 flex-1">
         <nav v-if="folderPath.length > 0 && library" class="mb-1.5 flex gap-2 text-[13px] text-ink-muted" aria-label="Breadcrumb">
           <RouterLink :to="{ name: 'library', params: { slug: library.slug } }" class="hover:text-ink">
@@ -277,18 +279,18 @@ onActivated(() => {
           </template>
         </nav>
         <div class="flex items-baseline gap-3">
-          <h1 class="page-title font-display truncate text-[40px] leading-[1.1] text-ink">{{ title }}</h1>
-          <span class="text-[13px] tabular-nums text-ink-muted">
+          <h1 class="page-title font-display truncate text-[40px] leading-[1.1] text-ink max-sm:text-[30px]">{{ title }}</h1>
+          <span class="whitespace-nowrap text-[13px] tabular-nums text-ink-muted max-sm:hidden">
             {{ books.loading && !books.items.length ? '' : plural(books.items.length, 'book', 'books') }}
           </span>
         </div>
       </div>
-      <div class="flex items-center gap-1 pb-1">
+      <div class="flex items-center gap-1 pb-1 max-sm:gap-0">
         <SearchControl v-model="search" :loading="books.loading" />
         <FilterMenu v-model="filters" :formats="knownFormats" :languages="knownLanguages" />
         <SortMenu />
-        <button type="button" class="btn btn-primary ml-3" @click="openAdd()">
-          <AppIcon name="plus" :size="16" />Add books
+        <button type="button" class="btn btn-primary ml-3 max-sm:px-3" aria-label="Add books" @click="openAdd()">
+          <AppIcon name="plus" :size="16" /><span class="max-sm:hidden">Add books</span>
         </button>
       </div>
     </header>
@@ -383,6 +385,11 @@ onActivated(() => {
 </template>
 
 <style scoped>
+@media (max-width: 767px) {
+  header {
+    --gutter: 16px;
+  }
+}
 .page-title {
   position: relative;
   padding-bottom: 6px;
@@ -399,8 +406,8 @@ onActivated(() => {
 header::after {
   content: '';
   position: absolute;
-  left: 56px;
-  right: 56px;
+  left: var(--gutter, 56px);
+  right: var(--gutter, 56px);
   bottom: 0;
   height: 0.5px;
   background: var(--color-line);
@@ -425,7 +432,8 @@ header::after {
   opacity: 0;
 }
 .toast {
-  left: calc(var(--sidebar-w) + 56px);
+  left: calc(var(--sidebar-w) + 16px);
+  margin-left: min(40px, 3vw);
   transition: transform 200ms var(--ease-calm);
 }
 .toast.is-raised {

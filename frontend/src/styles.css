@@ -132,8 +132,8 @@
 }
 
 :root {
-  --cover-duotone: grayscale(1) sepia(1) hue-rotate(-28deg) saturate(1.6) contrast(0.9)
-    brightness(0.92);
+  /* SVG duotone defined in index.html (#oxblood-duotone). */
+  --cover-duotone: url(#oxblood-duotone);
 }
 
 @layer base {

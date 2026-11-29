@@ -1,12 +1,23 @@
 <script setup lang="ts">
 import { TooltipProvider } from 'reka-ui'
-import { onMounted, ref } from 'vue'
-import { RouterView } from 'vue-router'
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { RouterView, useRoute } from 'vue-router'
 import AppSidebar from '@/components/AppSidebar.vue'
 import { useLibrariesStore } from '@/stores/libraries'
+import { useUiStore } from '@/stores/ui'
 
 const libraries = useLibrariesStore()
+const ui = useUiStore()
+const route = useRoute()
 const error = ref<string | null>(null)
+
+// Narrow widths: the sidebar is a drawer; close it on navigation and Esc.
+watch(() => route.fullPath, () => (ui.navOpen = false))
+function onKey(e: KeyboardEvent) {
+  if (e.key === 'Escape' && ui.navOpen) ui.navOpen = false
+}
+onMounted(() => window.addEventListener('keydown', onKey))
+onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
 
 onMounted(async () => {
   try {
@@ -20,7 +31,13 @@ onMounted(async () => {
 <template>
   <TooltipProvider :delay-duration="300" :skip-delay-duration="200">
     <div class="app-shell flex min-h-screen">
-      <AppSidebar class="shrink-0 max-md:hidden" />
+      <AppSidebar class="shrink-0" :class="{ 'is-open': ui.navOpen }" />
+      <div
+        class="nav-scrim fixed inset-0 z-40 bg-ink/25 md:hidden"
+        :class="{ 'is-open': ui.navOpen }"
+        aria-hidden="true"
+        @click="ui.navOpen = false"
+      />
       <main class="content min-w-0 flex-1">
         <p v-if="error" class="px-14 pt-10 text-[14px] text-danger">
           Could not reach the Alexandria server: {{ error }}
@@ -46,5 +63,15 @@ onMounted(async () => {
 }
 .content {
   view-transition-name: content;
+}
+.nav-scrim {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 160ms var(--ease-calm);
+}
+.nav-scrim.is-open {
+  opacity: 1;
+  pointer-events: auto;
+  transition-duration: 220ms;
 }
 </style>

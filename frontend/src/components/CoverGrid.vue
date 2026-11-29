@@ -12,6 +12,7 @@ import {
   onBeforeUnmount,
   onDeactivated,
   onMounted,
+  nextTick,
   ref,
   shallowRef,
   watch,
@@ -21,6 +22,7 @@ import type { Selection } from '@/composables/useSelection'
 import {
   computeLayout,
   DEFAULT_LAYOUT,
+  firstRowAt,
   hitTest,
   normalizeRect,
   type CoverRow,
@@ -72,9 +74,36 @@ const layout = computed(() =>
   computeLayout(
     sectionList.value.map((s) => s.count),
     grouped.value,
-    { ...DEFAULT_LAYOUT, width: width.value || 800 },
+    {
+      ...DEFAULT_LAYOUT,
+      // Tighter rhythm on phone widths (or deep browser zoom).
+      ...(width.value && width.value < 560 ? { columnGap: 16, rowGap: 22, minCoverWidth: 132 } : {}),
+      width: width.value || 800,
+    },
   ),
 )
+
+// Zoom and resize: when the column count or cover size changes, keep the first visible cover
+// at the same spot on screen instead of letting the content jump. Runs before the DOM update
+// (old layout still rendered), then scrolls once in the same frame.
+watch(layout, (next, prev) => {
+  const el = root.value
+  if (!el || !prev || (prev.columns === next.columns && prev.coverWidth === next.coverWidth)) return
+  const top = -el.getBoundingClientRect().top + props.stickyTop
+  if (top <= 0) return
+  let i = firstRowAt(prev.rows, top)
+  while (i < prev.rows.length && prev.rows[i]!.kind !== 'covers') i++
+  const row = prev.rows[i]
+  if (!row || row.kind !== 'covers') return
+  const offset = row.y - top
+  const anchor = row.start
+  nextTick(() => {
+    const rect = next.rects[anchor]
+    if (!rect) return
+    window.scrollBy(0, rect.y - offset - top)
+    measureViewport()
+  })
+})
 
 interface SectionBox {
   key: string
@@ -180,6 +209,7 @@ onActivated(() => {
 onDeactivated(() => {
   listen(false)
   stopMarquee()
+  endLongPress()
 })
 onBeforeUnmount(() => {
   resizeObserver?.disconnect()
@@ -191,7 +221,44 @@ onBeforeUnmount(() => {
 // --- Selection: clicks -------------------------------------------------------------------
 
 let lastPointerType = 'mouse'
-const revealedId = ref<number | null>(null) // touch: first tap reveals the overlay
+// Touch on a device that can also hover (touch laptops): first tap reveals the overlay.
+// Phones and tablets (hover: none) show a permanent caption, so a tap opens the book.
+const revealedId = ref<number | null>(null)
+const canHover = typeof window !== 'undefined' && window.matchMedia('(hover: hover)').matches
+
+// Long-press (touch) toggles selection, the touch counterpart of Cmd/Ctrl+click.
+const LONG_PRESS_MS = 450
+let pressTimer: ReturnType<typeof setTimeout> | undefined
+let pressStart: { x: number; y: number; id: number } | null = null
+
+function startLongPress(e: PointerEvent) {
+  const coverEl = (e.target as HTMLElement).closest<HTMLElement>('[data-cover]')
+  if (!coverEl) return
+  pressStart = { x: e.clientX, y: e.clientY, id: Number(coverEl.dataset.cover) }
+  clearTimeout(pressTimer)
+  pressTimer = setTimeout(() => {
+    if (!pressStart) return
+    props.selection.toggle(pressStart.id)
+    navigator.vibrate?.(8)
+    suppressClick = true
+    pressStart = null
+  }, LONG_PRESS_MS)
+  window.addEventListener('pointermove', onPressMove, { passive: true })
+  window.addEventListener('pointerup', endLongPress)
+  window.addEventListener('pointercancel', endLongPress)
+}
+function onPressMove(e: PointerEvent) {
+  if (pressStart && Math.hypot(e.clientX - pressStart.x, e.clientY - pressStart.y) > 8) {
+    endLongPress()
+  }
+}
+function endLongPress() {
+  clearTimeout(pressTimer)
+  pressStart = null
+  window.removeEventListener('pointermove', onPressMove)
+  window.removeEventListener('pointerup', endLongPress)
+  window.removeEventListener('pointercancel', endLongPress)
+}
 
 function onCoverClick(e: MouseEvent, book: Book) {
   e.preventDefault()
@@ -209,7 +276,7 @@ function onCoverClick(e: MouseEvent, book: Book) {
     sel.toggle(book.id)
     return
   }
-  if (lastPointerType === 'touch' && revealedId.value !== book.id) {
+  if (lastPointerType === 'touch' && canHover && revealedId.value !== book.id) {
     revealedId.value = book.id
     return
   }
@@ -278,6 +345,10 @@ function gridPoint(clientX: number, clientY: number) {
 
 function onPointerDown(e: PointerEvent) {
   lastPointerType = e.pointerType
+  if (e.pointerType === 'touch' && !e.shiftKey) {
+    startLongPress(e)
+    return
+  }
   if (e.button !== 0 || !e.shiftKey || !root.value) return
   e.preventDefault() // no text selection / link drag
   const p = gridPoint(e.clientX, e.clientY)
@@ -566,8 +637,43 @@ defineExpose({ layout })
 .cover-grid.is-marquee .cover-lift {
   transform: none;
 }
+.cover {
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+}
 .fav {
   opacity: 0.9;
+}
+
+/* Phones and tablets: no hover, so a quiet caption stays on the bottom edge. */
+@media (hover: none) {
+  .cover-overlay,
+  .cover-grid.is-selecting .cover-overlay {
+    transform: none;
+    opacity: 1;
+    padding: 34px 8px 7px 9px;
+    background: linear-gradient(
+      to top,
+      rgb(31 27 22 / 0.86) 0%,
+      rgb(31 27 22 / 0.62) 45%,
+      rgb(31 27 22 / 0) 100%
+    );
+  }
+  .cover-overlay .font-display {
+    font-size: 14px;
+    line-height: 1.15;
+  }
+  .cover-lift,
+  .cover:hover .cover-lift {
+    transform: none;
+  }
+  .cover .fav-mark {
+    display: none;
+  }
+  /* Sticky :hover after a tap must not reveal check circles outside selection mode. */
+  .cover-grid:not(.is-selecting) .cover:hover .cover-check {
+    opacity: 0;
+  }
 }
 .fav:hover {
   opacity: 1;

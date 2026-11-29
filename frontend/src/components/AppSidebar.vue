@@ -265,9 +265,27 @@ const isFavorites = computed(() => route.name === 'favorites')
   position: sticky;
   top: 0;
   height: 100vh;
+  height: 100dvh;
   overflow-y: auto;
   width: var(--sidebar-w);
   view-transition-name: sidebar;
+}
+/* Below md (phones, or a zoomed-in desktop) the sidebar becomes a slide-in drawer. */
+@media (max-width: 767px) {
+  .sidebar {
+    position: fixed;
+    left: 0;
+    z-index: 50;
+    width: min(280px, 84vw);
+    transform: translateX(-100%);
+    transition: transform 160ms var(--ease-calm);
+    box-shadow: 0 0 40px -12px rgb(31 27 22 / 0.4);
+    view-transition-name: none;
+  }
+  .sidebar.is-open {
+    transform: none;
+    transition-duration: 240ms;
+  }
 }
 .add-btn {
   display: flex;
