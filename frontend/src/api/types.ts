@@ -214,7 +214,7 @@ export type MetadataField =
 
 export type MetadataValues = Partial<Record<MetadataField, string | number | null>>
 
-export type ProviderName = 'bn' | 'lubimyczytac' | 'google_books' | 'open_library'
+export type ProviderName = 'bn' | 'google_books' | 'open_library'
 
 export interface Candidate {
   provider: ProviderName | string
@@ -232,12 +232,17 @@ export interface EnrichResult {
   candidates: Candidate[]
   /** Per provider: "2 found", "unavailable: timed out", … */
   providers: Record<string, string>
+  /** Provider whose record was applied automatically (same ISBN, or a sure match on upload). */
   applied: string | null
+  applied_label?: string
+  applied_fields?: string[]
 }
 
 export interface EnrichRequest {
   query?: string | null
   auto_apply?: boolean
+  /** Apply a record carrying the book's own ISBN. */
+  apply_isbn_match?: boolean
   lookup?: boolean
 }
 

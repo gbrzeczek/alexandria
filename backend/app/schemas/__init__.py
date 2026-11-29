@@ -270,7 +270,11 @@ class EnrichRequest(BaseModel):
     """``query`` searches by free text (title, author or ISBN) instead of the book's fields."""
 
     query: str | None = Field(default=None, max_length=300)
+    # Apply a confident match (uploads, bulk). Without an ISBN match only edition-independent
+    # fields are applied.
     auto_apply: bool = False
+    # Apply a record carrying the book's own ISBN (the single-book "Find metadata").
+    apply_isbn_match: bool = False
     lookup: bool = True
 
 

@@ -100,7 +100,6 @@ def test_enrich_lists_candidates_without_changing_the_book(
         "google_books": "1 found",
         "open_library": "1 found",
     }
-    assert "lubimyczytac.pl" not in net.hosts()  # off by default (terms of service)
     b = book(api, book_id)
     assert b["title"] == "Lalka" and b["publisher"] is None  # candidates only
     assert b["metadata_sources"]["title"] == "embedded"
@@ -175,7 +174,7 @@ def test_failed_provider_degrades_gracefully(
     assert "Biblioteka Narodowa: HTTP 503; skipped" in done["log_text"]
 
 
-def test_search_again_by_isbn_and_lubimyczytac_opt_in(
+def test_search_again_by_isbn_and_provider_settings(
     api: Api, worker: Worker, net: Net, tmp_path: Any
 ) -> None:
     api.c.patch(
@@ -195,7 +194,6 @@ def test_search_again_by_isbn_and_lubimyczytac_opt_in(
     s = api.c.get(f"{API}/settings").json()["metadata"]
     assert s["providers"] == {
         "bn": True,
-        "lubimyczytac": False,
         "google_books": False,
         "open_library": False,
     }
@@ -379,3 +377,60 @@ def test_title_match_without_isbn_leaves_edition_fields(
     assert b["isbn"] is None and b["publisher"] is None and b["published_year"] is None
     assert b["description"] == "Powieść o Stanisławie Wokulskim."
     assert b["has_cover"]  # a cover is still better than none
+
+
+def test_single_book_lookup_applies_only_its_own_isbn(
+    api: Api, app: FastAPI, worker: Worker, net: Net, tmp_path: Any
+) -> None:
+    lib = api.library("Domowa")
+    book_id = api.add_book(lib["id"], "Lalka.epub", epub_bytes(tmp_path))
+    worker.drain()
+    # "Search again" by a typed ISBN: the record matches the query, not the book. Nothing applied.
+    job = api.c.post(
+        f"{API}/books/{book_id}/enrich", json={"query": "830602432X", "apply_isbn_match": True}
+    ).json()
+    worker.drain()
+    assert job_detail(api, job["id"])["result"]["applied"] is None
+    assert book(api, book_id)["publisher"] is None
+
+    api.c.patch(f"{API}/books/{book_id}", json={"isbn": "83-06-02432-X"})
+    job = api.c.post(f"{API}/books/{book_id}/enrich", json={"apply_isbn_match": True}).json()
+    worker.drain()
+    result = job_detail(api, job["id"])["result"]
+    assert result["applied"] == "bn" and result["applied_label"] == "Biblioteka Narodowa"
+    assert "publisher" in result["applied_fields"] and "cover" in result["applied_fields"]
+    b = book(api, book_id)
+    assert b["publisher"] == "Państwowy Instytut Wydawniczy" and b["published_year"] == 1975
+    assert b["isbn"] == "83-06-02432-X"  # typed by the operator: kept as typed
+    assert epub_meta(app, b).meta.publisher == "Państwowy Instytut Wydawniczy"
+
+
+def test_single_book_lookup_without_isbn_only_lists(
+    api: Api, worker: Worker, net: Net, tmp_path: Any
+) -> None:
+    lib = api.library("Domowa")
+    book_id = api.add_book(lib["id"], "Prus - Lalka.epub", epub_bytes(tmp_path, title=None))
+    worker.drain()
+    job = api.c.post(f"{API}/books/{book_id}/enrich", json={"apply_isbn_match": True}).json()
+    worker.drain()
+    result = job_detail(api, job["id"])["result"]
+    assert result["applied"] is None and result["candidates"]
+    assert book(api, book_id)["description"] is None
+
+
+def test_repeat_lookup_does_not_reinstall_the_same_cover(
+    api: Api, worker: Worker, net: Net, tmp_path: Any
+) -> None:
+    lib = api.library("Domowa")
+    book_id = api.add_book(lib["id"], "Lalka.epub", epub_bytes(tmp_path), isbn="830602432X")
+    worker.drain()
+    first = api.c.post(f"{API}/books/{book_id}/enrich", json={"apply_isbn_match": True}).json()
+    worker.drain()
+    assert "cover" in job_detail(api, first["id"])["result"]["applied_fields"]
+    second = api.c.post(f"{API}/books/{book_id}/enrich", json={"apply_isbn_match": True}).json()
+    worker.drain()
+    done = job_detail(api, second["id"])
+    assert done["result"]["applied_fields"] == []
+    assert (
+        "same cover as before" in done["log_text"] and "book.epub updated" not in done["log_text"]
+    )

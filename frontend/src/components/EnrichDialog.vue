@@ -45,7 +45,6 @@ const failedProviders = computed(() =>
 
 const PROVIDER_LABELS: Record<string, string> = {
   bn: 'Biblioteka Narodowa',
-  lubimyczytac: 'Lubimyczytać',
   google_books: 'Google Books',
   open_library: 'Open Library',
 }
@@ -67,7 +66,7 @@ async function start(text?: string) {
   detail.value = null
   selected.value = 0
   try {
-    const job = await booksApi.enrich(props.book.id, text ? { query: text } : {})
+    const job = await booksApi.enrich(props.book.id, { query: text ?? null, apply_isbn_match: true })
     jobs.upsert(job)
     jobId.value = job.id
     detail.value = job
@@ -112,6 +111,8 @@ watch(
     try {
       detail.value = await jobs.fetchDetail(jobId.value)
       if (detail.value.status === 'failed') error.value = detail.value.error_message ?? 'The lookup failed'
+      // A record with this book's ISBN was applied: show the book as it is now.
+      if (detail.value.result?.applied) books.applyDetail(await books.fetchDetail(props.book.id, true))
     } catch (e) {
       error.value = (e as Error).message
     }
@@ -173,6 +174,24 @@ function sub(c: Candidate, i: number): string {
 
 function str(v: unknown): string | null {
   return v === null || v === undefined ? null : String(v)
+}
+
+const appliedNote = computed(() => {
+  const r = detail.value?.result
+  const applied = r?.applied_fields ?? []
+  if (searching.value || !r?.applied || !applied.length) return null
+  const fields = applied.filter((f) => f !== 'cover').map((f) => FIELD_LABELS[f] ?? f)
+  const cover = applied.includes('cover')
+  // The cover may come from another record of the same edition, so it is named apart.
+  if (!fields.length) return 'Same ISBN as this book: added a cover.'
+  const list = fields.length > 1 ? `${fields.slice(0, -1).join(', ')} and ${fields.at(-1)}` : fields[0]
+  return `Same ISBN as this book: filled in ${list} from ${r.applied_label ?? r.applied}${cover ? ', and a cover' : ''}.`
+})
+
+const FIELD_LABELS: Record<string, string> = {
+  published_year: 'year',
+  series_index: 'series number',
+  isbn: 'ISBN',
 }
 
 const subtitle = computed(() => [props.book.title, props.book.author].filter(Boolean).join(' · '))
@@ -251,6 +270,7 @@ const brokenThumbs = ref(new Set<string>())
 
       <!-- Comparison -------------------------------------------------------------------------- -->
       <div class="min-h-0 min-w-0 flex-1 overflow-y-auto px-7 py-4">
+        <p v-if="appliedNote && !error" class="applied mb-3 text-[13px]" role="status">{{ appliedNote }}</p>
         <p v-if="error" class="text-[13px] text-danger" role="alert">{{ error }}</p>
         <div v-else-if="searching" class="flex h-full min-h-40 items-center justify-center">
           <span class="font-display text-[17px] italic text-ink-muted">Looking it up…</span>
@@ -391,6 +411,11 @@ const brokenThumbs = ref(new Set<string>())
   height: 100%;
   object-fit: cover;
   box-shadow: 0 0 0 0.5px rgb(31 27 22 / 0.18);
+}
+.applied {
+  border-left: 2px solid var(--color-accent);
+  padding: 2px 0 2px 10px;
+  color: var(--color-ink-muted);
 }
 .cell-on {
   background: var(--color-highlight);

@@ -2,7 +2,8 @@
 
 * ``enrich`` — read the file's own metadata and cover, clean the filename, optionally ask the
   Text model, look the book up with the enabled providers, rank the candidates and store them on
-  the job (``result``). With ``auto_apply`` a confident match is applied straight away. Fields are
+  the job (``result``). With ``auto_apply`` a confident match is applied straight away; with
+  ``apply_isbn_match`` only a record carrying the book's own ISBN is. Fields are
   only filled or improved according to their source rank (``metadata.fields``), so nothing the
   operator typed is overwritten.
 * ``cover`` — download an image URL, normalize it into ``cover.webp``.
@@ -96,7 +97,11 @@ def enqueue_enrich(
 
 
 def _payload(request: EnrichRequest) -> dict[str, object]:
-    payload: dict[str, object] = {"lookup": request.lookup, "auto_apply": request.auto_apply}
+    payload: dict[str, object] = {
+        "lookup": request.lookup,
+        "auto_apply": request.auto_apply,
+        "apply_isbn_match": request.apply_isbn_match,
+    }
     if request.query and request.query.strip():
         payload["query"] = request.query.strip()
     return payload
@@ -346,6 +351,9 @@ class EnrichHandler:
 
         result: dict[str, object] = {"candidates": [], "providers": {}, "applied": None}
         if ctx.payload.get("lookup", True):
+            # A record is "the same edition" only if it carries the book's own ISBN, not one the
+            # operator typed into "Search again".
+            book_query = query
             text = str(ctx.payload.get("query") or "").strip()
             if text:
                 isbn = isbn13(text)
@@ -355,11 +363,17 @@ class EnrichHandler:
             result["candidates"] = [c.to_dict() for c in candidates]
             result["providers"] = outcomes
             ctx.progress(0.85, f"{len(candidates)} candidates")
-            best = confident(candidates) if ctx.payload.get("auto_apply") else None
+            best = confident(candidates)
+            if best is not None and not ctx.payload.get("auto_apply"):
+                wants_isbn = ctx.payload.get("apply_isbn_match")
+                best = next((c for c in candidates if isbn_match(book_query, c)), None)
+                best = best if wants_isbn and best is not None and best.score >= CONFIDENT else None
             if best is not None:
-                same_edition = isbn_match(query, best)
+                same_edition = isbn_match(book_query, best)
                 applied, got_cover = self._auto_apply(ctx, snap, best, candidates, same_edition)
                 result["applied"] = best.provider
+                result["applied_label"] = best.provider_label
+                result["applied_fields"] = applied + (["cover"] if got_cover else [])
                 changed += applied
                 cover_changed = cover_changed or got_cover
         self._save_result(ctx, result)
@@ -408,9 +422,8 @@ class EnrichHandler:
             for url in [u for u in urls if u]:
                 ctx.check()
                 try:
-                    self._install_cover_from(url, snap, "provider")
-                    got_cover = True
-                    ctx.log("cover", f"cover from {url}")
+                    got_cover = self._install_cover_from(url, snap, "provider")
+                    ctx.log("cover", f"cover from {url}" if got_cover else "same cover as before")
                     break
                 except (FetchError, covers.CoverError) as exc:
                     ctx.log("cover", f"{url}: {exc}")
@@ -427,18 +440,26 @@ class EnrichHandler:
 
     # --- cover --------------------------------------------------------------------------------
 
-    def _install_cover_from(self, url: str, snap: _Snapshot, source: str) -> None:
+    def _install_cover_from(self, url: str, snap: _Snapshot, source: str) -> bool:
+        """Download and install a cover; False when it is the image the book already has."""
         data = self.http.get_image(url)
         normalized = covers.normalize(data)
         with self.db.sessionmaker() as s:
             asset = s.get(BookAsset, snap.asset_id)
             if asset is None:
                 raise JobError("The book was deleted")
+            if asset.cover_version == normalized.version:
+                # Same image: only record a stronger source (e.g. the operator picked it).
+                if covers.can_replace(asset, source):
+                    asset.cover_source = source[:32]
+                    s.commit()
+                return False
             covers.install(self.storage, asset, normalized, source)
             s.execute(
                 update(Book).where(Book.asset_id == snap.asset_id).values(updated_at=utcnow())
             )
             s.commit()
+        return True
 
     def _cover(self, ctx: JobContext, snap: _Snapshot) -> None:
         url = str(ctx.payload.get("url") or "")
@@ -446,9 +467,12 @@ class EnrichHandler:
         ctx.progress(0.1, "Downloading the image")
         ctx.log("cover", url)
         try:
-            self._install_cover_from(url, snap, source)
+            changed = self._install_cover_from(url, snap, source)
         except (FetchError, covers.CoverError) as exc:
             raise JobError(str(exc)) from exc
+        if not changed:
+            ctx.log("cover", "This is already the book's cover")
+            return
         ctx.log("cover", "cover.webp saved")
         self._writeback(ctx, snap)
 
