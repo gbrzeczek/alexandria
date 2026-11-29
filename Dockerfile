@@ -12,13 +12,29 @@ RUN npm run build
 FROM python:3.12-slim AS runtime
 COPY --from=ghcr.io/astral-sh/uv:0.8 /uv /usr/local/bin/uv
 
-# Calibre's ebook-convert for MOBI/AZW3/FB2/DOCX/RTF/TXT. Debian's package without recommends
-# skips the GUI extras; docs, man pages and locales are dropped to keep the layer small.
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends calibre fonts-dejavu-core \
-    && rm -rf /var/lib/apt/lists/* /usr/share/doc/* /usr/share/man/* \
-        /usr/share/calibre/localization/locales.zip /usr/share/locale/*/LC_MESSAGES/calibre* \
-    && ebook-convert --version
+# Calibre's ebook-convert for MOBI/AZW3/FB2/DOCX/RTF/TXT: the official self-contained build,
+# pinned and checked against SHA-256 digests (verified against both calibre-ebook.com and
+# GitHub's release digests). To upgrade, bump the version and both digests.
+ARG TARGETARCH
+ARG CALIBRE_VERSION=9.19.0
+ARG CALIBRE_SHA256_AMD64=35c1cbda1a2548aceeb89cb0a4be47a36025b5dc102ac046f7eaf98ba46a452d
+ARG CALIBRE_SHA256_ARM64=8de5c5d3af3f28e0227e215a27e8d69c14c50a38cc3065b249996997df392a2f
+RUN set -eux; \
+    case "$TARGETARCH" in \
+        amd64) arch=x86_64; sha="$CALIBRE_SHA256_AMD64" ;; \
+        arm64) arch=arm64; sha="$CALIBRE_SHA256_ARM64" ;; \
+        *) echo "unsupported architecture $TARGETARCH" >&2; exit 1 ;; \
+    esac; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends ca-certificates curl xz-utils \
+        libegl1 libopengl0 libglx0 libxcb-cursor0 libxkbcommon0 libfontconfig1 libnss3 fonts-dejavu-core; \
+    curl -fsSL -o /tmp/calibre.txz \
+        "https://download.calibre-ebook.com/${CALIBRE_VERSION}/calibre-${CALIBRE_VERSION}-${arch}.txz"; \
+    echo "${sha}  /tmp/calibre.txz" | sha256sum -c -; \
+    mkdir -p /opt/calibre; tar -xJf /tmp/calibre.txz -C /opt/calibre; rm /tmp/calibre.txz; \
+    ln -s /opt/calibre/ebook-convert /usr/local/bin/ebook-convert; \
+    apt-get purge -y curl xz-utils; apt-get autoremove -y; rm -rf /var/lib/apt/lists/*; \
+    QT_QPA_PLATFORM=offscreen ebook-convert --version
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
