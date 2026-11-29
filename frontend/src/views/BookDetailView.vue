@@ -1,0 +1,453 @@
+<script setup lang="ts">
+import {
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuPortal,
+  DropdownMenuRoot,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from 'reka-ui'
+import { computed, nextTick, ref, watch } from 'vue'
+import { RouterLink, useRoute, useRouter } from 'vue-router'
+import { booksApi, type BookDetail, type BookUpdate } from '@/api'
+import AppIcon from '@/components/AppIcon.vue'
+import BookCover from '@/components/BookCover.vue'
+import ConfirmDialog from '@/components/ConfirmDialog.vue'
+import HintTip from '@/components/HintTip.vue'
+import InfoTip from '@/components/InfoTip.vue'
+import MoveCopyDialog, { type MoveCopyMode } from '@/components/MoveCopyDialog.vue'
+import { formatBytes, formatDate, languageName } from '@/lib/format'
+import { useBooksStore } from '@/stores/books'
+import { useFoldersStore } from '@/stores/folders'
+import { useLibrariesStore } from '@/stores/libraries'
+
+const route = useRoute()
+const router = useRouter()
+const books = useBooksStore()
+const libraries = useLibrariesStore()
+const folders = useFoldersStore()
+
+const id = computed(() => Number(route.params.id))
+const error = ref<string | null>(null)
+const editing = ref(false)
+const detail = computed<BookDetail | null>(() => books.details.get(id.value) ?? null)
+// Grid summary renders title and cover instantly while the detail loads.
+const summary = computed(() => detail.value ?? books.byId.get(id.value) ?? null)
+const library = computed(() => (summary.value ? libraries.byId(summary.value.library_id) : null))
+
+watch(
+  id,
+  async (bookId) => {
+    error.value = null
+    editing.value = false
+    try {
+      await books.fetchDetail(bookId, true)
+    } catch (e) {
+      error.value = (e as Error).message
+    }
+  },
+  { immediate: true },
+)
+
+watch(
+  library,
+  (lib) => {
+    if (!lib) return
+    libraries.activeSlug = lib.slug
+    if (!folders.byLibrary[lib.id]) folders.load(lib.id).catch(() => {})
+  },
+  { immediate: true },
+)
+
+const metaLine = computed(() => {
+  const d = detail.value
+  if (!d) return []
+  return [
+    d.series ? `${d.series}${d.series_index != null ? ` ${d.series_index}` : ''}` : null,
+    d.published_year ? String(d.published_year) : null,
+    languageName(d.language),
+    d.format.toUpperCase(),
+    d.asset.epub_ready ? 'EPUB ready' : null,
+  ].filter((x): x is string => !!x)
+})
+
+// --- Editing -----------------------------------------------------------------------------------
+
+const saving = ref(false)
+const draft = ref({ title: '', author: '', series: '', published_year: '', language: '', isbn: '', description: '' })
+const titleInput = ref<HTMLInputElement | null>(null)
+
+async function startEdit() {
+  const d = detail.value
+  if (!d) return
+  draft.value = {
+    title: d.title,
+    author: d.author ?? '',
+    series: d.series ?? '',
+    published_year: d.published_year ? String(d.published_year) : '',
+    language: d.language ?? '',
+    isbn: d.isbn ?? '',
+    description: d.description ?? '',
+  }
+  editing.value = true
+  await nextTick()
+  titleInput.value?.focus()
+}
+
+async function save(patch: BookUpdate) {
+  const d = await booksApi.update(id.value, patch)
+  books.cacheDetail(d)
+  books.patchLocal([d.id], d)
+  return d
+}
+
+async function saveEdit() {
+  if (!draft.value.title.trim()) return
+  saving.value = true
+  error.value = null
+  const year = draft.value.published_year.trim()
+  try {
+    await save({
+      title: draft.value.title,
+      author: draft.value.author,
+      series: draft.value.series,
+      published_year: year ? Number(year) : null,
+      language: draft.value.language,
+      isbn: draft.value.isbn,
+      description: draft.value.description,
+    })
+    editing.value = false
+  } catch (e) {
+    error.value = (e as Error).message
+  } finally {
+    saving.value = false
+  }
+}
+
+const notes = ref('')
+watch(
+  () => detail.value?.notes,
+  (v) => (notes.value = v ?? ''),
+  { immediate: true },
+)
+const notesState = ref<'idle' | 'saved' | 'error'>('idle')
+async function saveNotes() {
+  if ((detail.value?.notes ?? '') === notes.value) return
+  try {
+    await save({ notes: notes.value })
+    notesState.value = 'saved'
+    setTimeout(() => (notesState.value = 'idle'), 1800)
+  } catch {
+    notesState.value = 'error'
+  }
+}
+
+async function toggleFavorite() {
+  const d = detail.value
+  if (!d) return
+  books.patchLocal([d.id], { is_favorite: !d.is_favorite }) // optimistic
+  try {
+    await save({ is_favorite: !d.is_favorite })
+  } catch (e) {
+    books.patchLocal([d.id], { is_favorite: d.is_favorite })
+    error.value = (e as Error).message
+  }
+}
+
+// --- Move / copy / delete ------------------------------------------------------------------------
+
+const moveCopy = ref({ open: false, mode: 'move' as MoveCopyMode })
+async function afterMoveCopy() {
+  await books.fetchDetail(id.value, true)
+  if (library.value) folders.load(library.value.id).catch(() => {})
+}
+
+const confirmDelete = ref(false)
+async function doDelete() {
+  const d = detail.value
+  if (!d) return
+  await booksApi.remove(d.id)
+  books.removeLocal([d.id])
+  libraries.adjustCount(d.library_id, -1)
+  const lib = libraries.byId(d.library_id)
+  if (lib) folders.load(lib.id).catch(() => {})
+  router.replace(lib ? { name: 'library', params: { slug: lib.slug } } : { name: 'home' })
+}
+
+function back() {
+  if (window.history.state?.back) router.back()
+  else if (library.value) router.push({ name: 'library', params: { slug: library.value.slug } })
+}
+</script>
+
+<template>
+  <article class="px-14 pb-24 pt-7 max-md:px-4">
+    <nav class="flex items-center gap-2 text-[13px] text-ink-muted" aria-label="Breadcrumb">
+      <button type="button" class="-ml-2 flex h-7 w-7 rotate-180 items-center justify-center hover:text-ink" aria-label="Back" @click="back">
+        <AppIcon name="chevron" :size="14" />
+      </button>
+      <template v-if="library">
+        <RouterLink :to="{ name: 'library', params: { slug: library.slug } }" class="hover:text-ink">
+          {{ library.name }}
+        </RouterLink>
+        <template v-for="f in detail?.folder_path ?? []" :key="f.id">
+          <span aria-hidden="true">/</span>
+          <RouterLink :to="{ name: 'folder', params: { slug: library.slug, folderId: f.id } }" class="hover:text-ink">
+            {{ f.name }}
+          </RouterLink>
+        </template>
+      </template>
+    </nav>
+
+    <p v-if="error && !summary" class="pt-10 text-[14px] text-danger">{{ error }}</p>
+
+    <div v-if="summary" class="mt-8 flex max-w-[1040px] flex-wrap gap-14">
+      <div class="flex w-[220px] flex-none flex-col gap-3">
+        <div class="detail-cover h-[330px] w-[220px]">
+          <BookCover
+            :book-id="summary.id"
+            :title="summary.title"
+            :author="summary.author"
+            :has-cover="summary.has_cover"
+            mode="color"
+          />
+        </div>
+        <HintTip text="Cover extraction and upload arrive with metadata enrichment">
+          <span class="link self-start text-[15px] opacity-50" tabindex="0" aria-disabled="true">Change cover</span>
+        </HintTip>
+      </div>
+
+      <div class="min-w-0 flex-[1_1_380px]">
+        <form v-if="editing" class="flex flex-col gap-4" @submit.prevent="saveEdit">
+          <label class="flex flex-col gap-1">
+            <span class="label-caps">Title</span>
+            <input ref="titleInput" v-model="draft.title" class="field font-display text-[30px]" required />
+          </label>
+          <label class="flex flex-col gap-1">
+            <span class="label-caps">Author</span>
+            <input v-model="draft.author" class="field font-display text-[19px]" />
+          </label>
+          <div class="grid grid-cols-[2fr_1fr_1fr] gap-5 max-sm:grid-cols-1">
+            <label class="flex flex-col gap-1">
+              <span class="label-caps">Series</span>
+              <input v-model="draft.series" class="field text-[14px]" />
+            </label>
+            <label class="flex flex-col gap-1">
+              <span class="label-caps">Year</span>
+              <input v-model="draft.published_year" class="field text-[14px] tabular-nums" inputmode="numeric" pattern="\d{1,4}" />
+            </label>
+            <label class="flex flex-col gap-1">
+              <span class="label-caps">Language</span>
+              <input v-model="draft.language" class="field text-[14px]" placeholder="pl" maxlength="16" />
+            </label>
+          </div>
+          <label class="flex flex-col gap-1">
+            <span class="label-caps">ISBN</span>
+            <input v-model="draft.isbn" class="field text-[14px] tabular-nums" maxlength="32" />
+          </label>
+          <label class="flex flex-col gap-1">
+            <span class="label-caps">Description</span>
+            <textarea v-model="draft.description" rows="5" class="field font-reading resize-y text-[15px] leading-relaxed" />
+          </label>
+          <p v-if="error" class="text-[13px] text-danger">{{ error }}</p>
+          <div class="flex items-center gap-4">
+            <button type="submit" class="btn btn-primary" :disabled="saving || !draft.title.trim()">Save</button>
+            <button type="button" class="link text-[15px]" @click="editing = false">Cancel</button>
+          </div>
+        </form>
+
+        <template v-else>
+          <div class="flex items-start gap-4">
+            <h1 class="font-display flex-1 text-[46px] font-normal leading-[1.05] text-ink">{{ summary.title }}</h1>
+            <button
+              type="button"
+              class="-mr-2 mt-1 flex h-11 w-11 items-center justify-center text-accent"
+              :aria-label="summary.is_favorite ? 'Remove from favorites' : 'Add to favorites'"
+              :aria-pressed="summary.is_favorite"
+              @click="toggleFavorite"
+            >
+              <AppIcon name="heart" :size="22" :filled="summary.is_favorite" />
+            </button>
+          </div>
+          <p v-if="summary.author" class="author font-display mt-2 inline-block text-[21px] italic text-ink">
+            {{ summary.author }}
+          </p>
+          <div class="mt-3.5 flex min-h-5 flex-wrap gap-x-3.5 gap-y-1.5 text-[13px] text-ink-muted">
+            <template v-for="(item, i) in metaLine" :key="item">
+              <span v-if="i" aria-hidden="true">·</span><span>{{ item }}</span>
+            </template>
+          </div>
+
+          <div class="mt-8 flex flex-wrap items-center gap-3">
+            <HintTip text="The reader arrives in a later version">
+              <span class="btn btn-primary opacity-45" tabindex="0" aria-disabled="true">Read</span>
+            </HintTip>
+            <HintTip text="Sending to Kindle arrives in a later version">
+              <span class="btn btn-secondary opacity-45" tabindex="0" aria-disabled="true">Send to Kindle</span>
+            </HintTip>
+            <button type="button" class="link px-2.5 text-[16px]" :disabled="!detail" @click="startEdit">Edit</button>
+            <DropdownMenuRoot>
+              <DropdownMenuTrigger class="icon-btn text-ink-muted" aria-label="More actions">
+                <AppIcon name="more" />
+              </DropdownMenuTrigger>
+              <DropdownMenuPortal>
+                <DropdownMenuContent align="start" :side-offset="4" class="anim-pop panel z-40 min-w-48 p-1.5">
+                  <DropdownMenuItem class="menu-item" @select="moveCopy = { open: true, mode: 'move' }">
+                    Move to folder…
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    class="menu-item"
+                    :disabled="libraries.items.length < 2"
+                    @select="moveCopy = { open: true, mode: 'copy' }"
+                  >
+                    Copy to library…
+                  </DropdownMenuItem>
+                  <DropdownMenuItem as-child class="menu-item">
+                    <a :href="booksApi.originalUrl(summary.id)" download>Download original</a>
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator class="my-1.5 h-px bg-line" />
+                  <DropdownMenuItem class="menu-item text-danger" @select="confirmDelete = true">
+                    Delete…
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenuPortal>
+            </DropdownMenuRoot>
+          </div>
+
+          <p v-if="detail?.description" class="font-reading mt-8 max-w-[62ch] whitespace-pre-line text-[16px] leading-[1.75]">
+            {{ detail.description }}
+          </p>
+          <p v-if="error" class="mt-4 text-[13px] text-danger">{{ error }}</p>
+        </template>
+      </div>
+    </div>
+
+    <div
+      v-if="detail"
+      class="mt-14 grid max-w-[1040px] grid-cols-[repeat(auto-fit,minmax(240px,1fr))] gap-10 border-t-[0.5px] border-line pt-7"
+    >
+      <section>
+        <h2 class="label-caps mb-3.5">Files</h2>
+        <div class="flex flex-col gap-3.5 text-[14px]">
+          <div>
+            <div class="flex justify-between gap-3">
+              <span>Original</span>
+              <span class="text-ink-muted">
+                {{ detail.asset.original_format.toUpperCase() }} · {{ formatBytes(detail.asset.original_size_bytes) }}
+              </span>
+            </div>
+            <div class="mt-0.5 flex items-center text-[12px] text-ink-muted">
+              <span class="truncate">{{ detail.asset.original_filename }}</span>
+              <InfoTip
+                label="About the original file"
+                :text="`Conversions always start from this file. Alexandria never modifies it. SHA-256 ${detail.asset.original_sha256.slice(0, 12)}…`"
+              />
+            </div>
+          </div>
+          <div>
+            <div class="flex justify-between gap-3">
+              <span>EPUB</span>
+              <span class="text-ink-muted">
+                {{ detail.asset.epub_ready && detail.asset.epub_size_bytes ? formatBytes(detail.asset.epub_size_bytes) : 'Not yet' }}
+              </span>
+            </div>
+            <div class="mt-0.5 flex items-center text-[12px] text-ink-muted">
+              {{ detail.asset.epub_ready ? 'Ready' : 'Waiting for conversion' }}
+              <InfoTip
+                v-if="!detail.asset.epub_ready"
+                label="About conversion"
+                text="EPUB conversion and the UTF-8/Kindle sanitizer arrive in the next version. The original is kept as is."
+              />
+            </div>
+          </div>
+          <a class="link self-start text-[15px]" :href="booksApi.originalUrl(detail.id)" download>Download original</a>
+        </div>
+      </section>
+
+      <section>
+        <h2 class="label-caps mb-3.5">Details</h2>
+        <dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-[14px]">
+          <dt class="text-ink-muted">Added</dt>
+          <dd>{{ formatDate(detail.created_at) }}</dd>
+          <dt class="text-ink-muted">Folder</dt>
+          <dd>
+            <button type="button" class="link text-[15px]" @click="moveCopy = { open: true, mode: 'move' }">
+              {{ detail.folder_path.at(-1)?.name ?? 'None' }}
+            </button>
+          </dd>
+          <template v-if="detail.also_in.length">
+            <dt class="text-ink-muted">Also in</dt>
+            <dd class="flex flex-wrap gap-x-2">
+              <RouterLink
+                v-for="ref in detail.also_in"
+                :key="ref.book_id"
+                :to="{ name: 'book', params: { id: ref.book_id } }"
+                class="link text-[15px]"
+              >
+                {{ ref.library_name }}
+              </RouterLink>
+            </dd>
+          </template>
+          <dt class="text-ink-muted">ISBN</dt>
+          <dd>
+            <span v-if="detail.isbn" class="tabular-nums">{{ detail.isbn }}</span>
+            <button v-else type="button" class="link text-[15px]" @click="startEdit">Add</button>
+          </dd>
+        </dl>
+      </section>
+
+      <section>
+        <div class="flex items-center justify-between">
+          <label for="notes" class="label-caps">Notes</label>
+          <span class="text-[12px] text-ink-muted transition-opacity duration-200" :class="notesState === 'idle' ? 'opacity-0' : 'opacity-100'">
+            {{ notesState === 'error' ? 'Not saved' : 'Saved' }}
+          </span>
+        </div>
+        <textarea
+          id="notes"
+          v-model="notes"
+          rows="3"
+          class="field font-display mt-1.5 resize-y text-[16px]"
+          placeholder="Edition, translator, where it came from…"
+          @blur="saveNotes"
+        />
+      </section>
+    </div>
+
+    <template v-if="detail">
+      <MoveCopyDialog
+        v-model:open="moveCopy.open"
+        :library-id="detail.library_id"
+        :book-ids="[detail.id]"
+        :initial-mode="moveCopy.mode"
+        @done="afterMoveCopy"
+      />
+      <ConfirmDialog
+        v-model:open="confirmDelete"
+        :title="`Delete ${detail.title}?`"
+        :message="
+          detail.also_in.length
+            ? 'It is removed from this library. The file stays, because another library still uses it.'
+            : 'It is removed from this library and its file is deleted from disk.'
+        "
+        confirm-label="Delete"
+        danger
+        :action="doDelete"
+      />
+    </template>
+  </article>
+</template>
+
+<style scoped>
+.detail-cover {
+  view-transition-name: book-cover;
+}
+.detail-cover :deep(.cover-art) {
+  box-shadow:
+    0 0 0 0.5px rgb(31 27 22 / 0.2),
+    0 18px 40px -22px rgb(31 27 22 / 0.45);
+}
+.author {
+  border-bottom: 0.5px solid var(--color-accent);
+}
+</style>

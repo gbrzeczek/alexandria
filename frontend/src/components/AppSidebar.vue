@@ -1,0 +1,337 @@
+<script setup lang="ts">
+import { computed, ref, watch } from 'vue'
+import { RouterLink, useRoute, useRouter } from 'vue-router'
+import { buildTree, useFoldersStore, type FolderNode } from '@/stores/folders'
+import { useLibrariesStore } from '@/stores/libraries'
+import { readPref, writePref } from '@/lib/storage'
+import AppIcon from './AppIcon.vue'
+import ConfirmDialog from './ConfirmDialog.vue'
+import FolderTree from './FolderTree.vue'
+import HintTip from './HintTip.vue'
+import PromptDialog from './PromptDialog.vue'
+import RowMenu from './RowMenu.vue'
+
+const route = useRoute()
+const router = useRouter()
+const libraries = useLibrariesStore()
+const folders = useFoldersStore()
+
+const library = computed(() => libraries.active)
+const tree = computed(() => (library.value ? buildTree(folders.list(library.value.id)) : []))
+const activeFolderId = computed(() =>
+  route.name === 'folder' ? Number(route.params.folderId) : null,
+)
+const expanded = ref<Set<number>>(new Set(readPref<number[]>('expanded-folders', [])))
+watch(expanded, (v) => writePref('expanded-folders', [...v]), { deep: true })
+
+// Expand ancestors of the active folder.
+watch(
+  [activeFolderId, () => library.value && folders.list(library.value.id)],
+  () => {
+    if (!library.value || activeFolderId.value === null) return
+    const path = folders.pathOf(library.value.id, activeFolderId.value)
+    const next = new Set(expanded.value)
+    path.slice(0, -1).forEach((f) => next.add(f.id))
+    if (next.size !== expanded.value.size) expanded.value = next
+  },
+  { immediate: true },
+)
+
+function toggle(id: number) {
+  const next = new Set(expanded.value)
+  if (next.has(id)) next.delete(id)
+  else next.add(id)
+  expanded.value = next
+}
+
+// --- Dialog plumbing -----------------------------------------------------------------------
+
+const prompt = ref({
+  open: false,
+  title: '',
+  label: '',
+  initial: '',
+  confirm: '',
+  action: async (_v: string): Promise<unknown> => undefined,
+})
+const confirm = ref({
+  open: false,
+  title: '',
+  message: '',
+  confirm: '',
+  action: async (): Promise<unknown> => undefined,
+})
+
+function newLibrary() {
+  prompt.value = {
+    open: true,
+    title: 'New library',
+    label: 'Name',
+    initial: '',
+    confirm: 'Create library',
+    action: async (name) => {
+      const lib = await libraries.create(name)
+      router.push({ name: 'library', params: { slug: lib.slug } })
+    },
+  }
+}
+
+function renameLibrary(id: number, name: string) {
+  prompt.value = {
+    open: true,
+    title: 'Rename library',
+    label: 'Name',
+    initial: name,
+    confirm: 'Rename',
+    action: async (value) => {
+      const lib = await libraries.rename(id, value)
+      if (libraries.activeSlug !== lib.slug && library.value?.id === id) {
+        router.replace({ ...route, params: { ...route.params, slug: lib.slug } } as never)
+      }
+    },
+  }
+}
+
+function deleteLibrary(id: number, name: string, count: number) {
+  confirm.value = {
+    open: true,
+    title: `Delete ${name}?`,
+    message: `This removes the library, its folders and ${count} book entries. Files still used by another library are kept; others are deleted from disk.`,
+    confirm: 'Delete library',
+    action: async () => {
+      await libraries.remove(id)
+      if (library.value?.id === id || !library.value) {
+        const first = libraries.items[0]
+        router.push(first ? { name: 'library', params: { slug: first.slug } } : { name: 'home' })
+      }
+    },
+  }
+}
+
+function newFolder(parentId: number | null) {
+  const lib = library.value
+  if (!lib) return
+  prompt.value = {
+    open: true,
+    title: parentId === null ? 'New folder' : 'New subfolder',
+    label: 'Name',
+    initial: '',
+    confirm: 'Create folder',
+    action: async (name) => {
+      const f = await folders.create(lib.id, name, parentId)
+      if (parentId !== null) expanded.value = new Set([...expanded.value, parentId])
+      router.push({ name: 'folder', params: { slug: lib.slug, folderId: f.id } })
+    },
+  }
+}
+
+function renameFolder(node: FolderNode) {
+  const lib = library.value
+  if (!lib) return
+  prompt.value = {
+    open: true,
+    title: 'Rename folder',
+    label: 'Name',
+    initial: node.folder.name,
+    confirm: 'Rename',
+    action: (name) => folders.rename(lib.id, node.folder.id, name),
+  }
+}
+
+function deleteFolder(node: FolderNode) {
+  const lib = library.value
+  if (!lib) return
+  confirm.value = {
+    open: true,
+    title: `Delete ${node.folder.name}?`,
+    message:
+      'The folder and its subfolders are removed. Books inside are not deleted; they move up to the parent folder.',
+    confirm: 'Delete folder',
+    action: async () => {
+      await folders.remove(lib.id, node.folder.id)
+      if (activeFolderId.value !== null && !folders.get(lib.id, activeFolderId.value)) {
+        router.push({ name: 'library', params: { slug: lib.slug } })
+      }
+    },
+  }
+}
+
+const isLibraryRoot = computed(() => route.name === 'library')
+const isFavorites = computed(() => route.name === 'favorites')
+</script>
+
+<template>
+  <nav aria-label="Main" class="sidebar flex flex-col gap-0.5 bg-ground-sunk px-5 pb-5 pt-6">
+    <RouterLink
+      :to="library ? { name: 'library', params: { slug: library.slug } } : { name: 'home' }"
+      class="font-display mb-6 self-start text-[22px] leading-none text-accent"
+    >
+      Alexandria
+    </RouterLink>
+
+    <template v-if="library">
+      <div class="nav-row">
+        <span class="nav-dot" :class="{ 'is-active': isLibraryRoot }" />
+        <RouterLink
+          :to="{ name: 'library', params: { slug: library.slug } }"
+          class="nav-link flex-1"
+          :class="{ 'is-active': isLibraryRoot }"
+        >
+          All books
+        </RouterLink>
+        <span class="row-count !opacity-100">{{ library.book_count || '' }}</span>
+      </div>
+      <div class="nav-row">
+        <span class="nav-dot" :class="{ 'is-active': isFavorites }" />
+        <RouterLink
+          :to="{ name: 'favorites', params: { slug: library.slug } }"
+          class="nav-link flex-1"
+          :class="{ 'is-active': isFavorites }"
+        >
+          Favorites
+        </RouterLink>
+      </div>
+    </template>
+
+    <div class="group mt-7 mb-1 flex items-center">
+      <span class="label-caps flex-1">Libraries</span>
+      <HintTip text="New library" side="right">
+        <button type="button" class="add-btn" aria-label="New library" @click="newLibrary">
+          <AppIcon name="plus" :size="14" />
+        </button>
+      </HintTip>
+    </div>
+    <div v-for="lib in libraries.items" :key="lib.id" class="nav-row group">
+      <span class="nav-dot" :class="{ 'is-active': library?.id === lib.id }" />
+      <RouterLink
+        :to="{ name: 'library', params: { slug: lib.slug } }"
+        class="nav-link min-w-0 flex-1 truncate"
+        :class="{ 'is-active': library?.id === lib.id }"
+      >
+        {{ lib.name }}
+      </RouterLink>
+      <RowMenu
+        :label="`Actions for ${lib.name}`"
+        :actions="[
+          { label: 'Rename', run: () => renameLibrary(lib.id, lib.name) },
+          { label: 'Delete', danger: true, run: () => deleteLibrary(lib.id, lib.name, lib.book_count) },
+        ]"
+      />
+    </div>
+
+    <template v-if="library">
+      <div class="group mt-7 mb-1 flex items-center">
+        <span class="label-caps flex-1">Folders</span>
+        <HintTip text="New folder" side="right">
+          <button type="button" class="add-btn" aria-label="New folder" @click="newFolder(null)">
+            <AppIcon name="plus" :size="14" />
+          </button>
+        </HintTip>
+      </div>
+      <p v-if="!tree.length" class="py-1 text-[13px] text-ink-muted">No folders yet</p>
+      <FolderTree
+        :nodes="tree"
+        :slug="library.slug"
+        :active-id="activeFolderId"
+        :expanded="expanded"
+        @toggle="toggle"
+        @create="newFolder"
+        @rename="renameFolder"
+        @remove="deleteFolder"
+      />
+    </template>
+
+    <PromptDialog
+      v-model:open="prompt.open"
+      :title="prompt.title"
+      :label="prompt.label"
+      :initial="prompt.initial"
+      :confirm-label="prompt.confirm"
+      :action="prompt.action"
+    />
+    <ConfirmDialog
+      v-model:open="confirm.open"
+      :title="confirm.title"
+      :message="confirm.message"
+      :confirm-label="confirm.confirm"
+      :action="confirm.action"
+      danger
+    />
+  </nav>
+</template>
+
+<style scoped>
+.sidebar {
+  position: sticky;
+  top: 0;
+  height: 100vh;
+  overflow-y: auto;
+  width: var(--sidebar-w);
+  view-transition-name: sidebar;
+}
+.add-btn {
+  display: flex;
+  width: 22px;
+  height: 22px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 2px;
+  color: var(--color-ink-muted);
+  opacity: 0;
+  transition:
+    opacity var(--duration-hover) var(--ease-calm),
+    background-color var(--duration-hover) var(--ease-calm);
+}
+.group:hover .add-btn,
+.add-btn:focus-visible {
+  opacity: 1;
+}
+.add-btn:hover {
+  background: color-mix(in srgb, var(--color-line) 60%, transparent);
+  color: var(--color-ink);
+}
+:deep(.nav-row) {
+  display: flex;
+  min-height: 32px;
+  align-items: center;
+  gap: 10px;
+  font-size: 14px;
+}
+:deep(.nav-dot) {
+  width: 5px;
+  height: 5px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: var(--color-accent);
+  opacity: 0;
+  transition: opacity var(--duration-hover) var(--ease-calm);
+}
+:deep(.nav-dot.is-active) {
+  opacity: 1;
+}
+:deep(.nav-link) {
+  color: var(--color-ink-muted);
+  padding: 5px 0;
+  transition: color var(--duration-hover) var(--ease-calm);
+}
+:deep(.nav-link:hover),
+:deep(.nav-link.is-active) {
+  color: var(--color-ink);
+}
+:deep(.row-count) {
+  font-size: 12px;
+  color: var(--color-ink-faint);
+  font-variant-numeric: tabular-nums;
+}
+:deep(.row-menu) {
+  opacity: 0;
+  transition: opacity var(--duration-hover) var(--ease-calm);
+}
+:deep(.nav-row:hover .row-menu),
+:deep(.row-menu:focus-visible) {
+  opacity: 1;
+}
+:deep(.nav-row:hover .row-count) {
+  display: none;
+}
+</style>
