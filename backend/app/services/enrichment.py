@@ -43,7 +43,13 @@ from app.services.metadata.fields import (
 from app.services.metadata.filename import parse_filename
 from app.services.metadata.http import FetchError, PoliteClient, ProviderUnavailable, purge_expired
 from app.services.metadata.providers import PROVIDERS, Candidate, Query
-from app.services.metadata.scoring import CONFIDENT, confident, rank_candidates
+from app.services.metadata.scoring import (
+    CONFIDENT,
+    EDITION_FIELDS,
+    confident,
+    isbn_match,
+    rank_candidates,
+)
 from app.services.metadata.writeback import asset_lock, write_back
 from app.services.sanitizer import SanitizeError
 from app.services.storage import Storage
@@ -328,7 +334,7 @@ class EnrichHandler:
                 covers.install(self.storage, book.asset, normalized, cover_source)
                 cover_changed = True
             query = Query(
-                title=book.title, author=book.author, isbn=book.isbn, language=book.language
+                title=book.title, author=book.author, isbn=isbn13(book.isbn), language=book.language
             )
             if changed:
                 book.updated_at = utcnow()
@@ -351,7 +357,8 @@ class EnrichHandler:
             ctx.progress(0.85, f"{len(candidates)} candidates")
             best = confident(candidates) if ctx.payload.get("auto_apply") else None
             if best is not None:
-                applied, got_cover = self._auto_apply(ctx, snap, best, candidates)
+                same_edition = isbn_match(query, best)
+                applied, got_cover = self._auto_apply(ctx, snap, best, candidates, same_edition)
                 result["applied"] = best.provider
                 changed += applied
                 cover_changed = cover_changed or got_cover
@@ -366,14 +373,23 @@ class EnrichHandler:
             ctx.log("done", "Nothing to change")
 
     def _auto_apply(
-        self, ctx: JobContext, snap: _Snapshot, best: Candidate, candidates: list[Candidate]
+        self,
+        ctx: JobContext,
+        snap: _Snapshot,
+        best: Candidate,
+        candidates: list[Candidate],
+        same_edition: bool,
     ) -> tuple[list[str], bool]:
         source = f"provider:{best.provider}"
+        meta = best.meta
+        if not same_edition:
+            # Matched by title and author only: the edition (ISBN, publisher, year) is unknown.
+            meta = Metadata(**{k: v for k, v in meta.to_dict().items() if k not in EDITION_FIELDS})
         with self.db.sessionmaker() as s:
             book = s.get(Book, snap.book_id)
             if book is None:
                 raise JobError("The book was deleted")
-            changed = apply_auto(book, best.meta, source)
+            changed = apply_auto(book, meta, source)
             if changed:
                 book.updated_at = utcnow()
                 s.flush()

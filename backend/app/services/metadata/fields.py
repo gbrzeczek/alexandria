@@ -263,7 +263,7 @@ def normalize(meta: Metadata) -> Metadata:
         language=normalize_language(meta.language),
         isbn=isbn13(meta.isbn),
         published_year=parse_year(meta.published_year),
-        publisher=(re.sub(r"\s+", " ", meta.publisher).strip(" ,.;:/[]") or None)
+        publisher=(re.sub(r"\s+", " ", meta.publisher).strip(" ,.;:/[]\"„”“'") or None)
         if meta.publisher
         else None,
         description=clean_text(meta.description),

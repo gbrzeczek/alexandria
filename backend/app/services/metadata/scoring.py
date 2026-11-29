@@ -8,6 +8,9 @@ from app.core.text import fold
 from app.services.metadata.providers.base import Candidate, Query
 
 CONFIDENT = 0.9
+# Fields that describe one edition. A match found by title and author (not ISBN) says nothing about
+# which edition the file is, so automatic apply leaves these to the operator.
+EDITION_FIELDS = frozenset({"isbn", "publisher", "published_year", "series", "series_index"})
 
 
 def _words(text: str | None) -> list[str]:
@@ -49,6 +52,16 @@ def score(query: Query, c: Candidate) -> float:
     return round(value, 3)
 
 
+def _completeness(c: Candidate) -> float:
+    """A tiny tie-breaker: among equally good matches, prefer records with more to offer."""
+    m = c.meta
+    return 0.01 * sum(bool(x) for x in (c.cover_url, m.description, m.isbn, m.publisher)) / 4
+
+
+def isbn_match(query: Query, c: Candidate) -> bool:
+    return bool(query.isbn) and c.meta.isbn == query.isbn
+
+
 def rank_candidates(
     query: Query, candidates: list[Candidate], per_provider: int = 2
 ) -> list[Candidate]:
@@ -58,12 +71,20 @@ def rank_candidates(
             c.note = "Other language"
     kept: list[Candidate] = []
     counts: dict[str, int] = {}
-    seen: set[tuple[str, str]] = set()
-    for c in sorted(candidates, key=lambda c: -c.score):
+    seen: set[tuple[str, ...]] = set()
+    for c in sorted(candidates, key=lambda c: -(c.score + _completeness(c))):
+        m = c.meta
+        # Catalogues list reprints as separate records; identical-looking ones add nothing.
+        title, author, publisher = (
+            fold(m.title or ""),
+            fold(m.author or ""),
+            fold(m.publisher or ""),
+        )
+        same = (c.provider, title, author, publisher, str(m.published_year))
         key = (c.provider, c.provider_id)
-        if key in seen or counts.get(c.provider, 0) >= per_provider:
+        if key in seen or same in seen or counts.get(c.provider, 0) >= per_provider:
             continue
-        seen.add(key)
+        seen.update((key, same))
         counts[c.provider] = counts.get(c.provider, 0) + 1
         kept.append(c)
     return kept

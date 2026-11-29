@@ -57,9 +57,9 @@ def parse(payload: Any) -> list[Candidate]:
             title = f"{title}. {subtitle[0].upper()}{subtitle[1:]}"
         if not title:
             title = _strip((rec.get("title") or "").split(" / ")[0])
-        author = person_name(_first(marc, "100", "a")) or person_name(
-            (rec.get("author") or "").split("  ")[0]
-        )
+        # MARC 100 (main author), else the first 700 (added author). BN's flattened "author"
+        # key runs every contributor together, so it is not used.
+        author = person_name(_first(marc, "100", "a") or _first(marc, "700", "a"))
         publisher = _strip(_first(marc, "264", "b") or _first(marc, "260", "b"))
         isbn = None
         for f in marc.get("020", []):

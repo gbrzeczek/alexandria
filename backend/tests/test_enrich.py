@@ -361,3 +361,21 @@ def test_epub_zip_is_still_valid_after_two_writebacks(
         assert z.testzip() is None
     assert epub_meta(app, b).meta.title == "Łabędź"
     assert b["asset"]["epub_size_bytes"] == path.stat().st_size
+
+
+def test_title_match_without_isbn_leaves_edition_fields(
+    api: Api, worker: Worker, net: Net, tmp_path: Any
+) -> None:
+    lib = api.library("Domowa")
+    book_id = api.add_book(
+        lib["id"], "Prus, Bolesław - Lalka.epub", epub_bytes(tmp_path, title=None)
+    )
+    worker.drain()
+    job = api.c.post(f"{API}/books/{book_id}/enrich", json={"auto_apply": True}).json()
+    worker.drain()
+    assert job_detail(api, job["id"])["result"]["applied"] == "bn"
+    b = book(api, book_id)
+    # Same title and author, but which edition is unknown: no ISBN, publisher or year.
+    assert b["isbn"] is None and b["publisher"] is None and b["published_year"] is None
+    assert b["description"] == "Powieść o Stanisławie Wokulskim."
+    assert b["has_cover"]  # a cover is still better than none
