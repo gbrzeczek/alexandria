@@ -47,6 +47,10 @@ export interface Book {
   created_at: string
   updated_at: string
   last_sent_at: string | null
+  /** Size of book.epub, or null while there is none. */
+  epub_size_bytes: number | null
+  /** Latest delivery attempt per Kindle, newest first. */
+  sends: SendBadge[]
 }
 
 export interface Asset {
@@ -144,6 +148,8 @@ export interface BulkRequest {
   folder_id?: number | null
   target_library_id?: number
   target_folder_id?: number | null
+  kindle_target_id?: number | null
+  compress_if_needed?: boolean
 }
 
 export interface BulkResponse {
@@ -275,9 +281,39 @@ export interface AIProfile {
   configured: boolean
 }
 
+export type SMTPSecurity = 'starttls' | 'ssl' | 'none'
+
+export interface SMTPSettings {
+  host: string | null
+  port: number | null
+  security: SMTPSecurity
+  username: string | null
+  from_email: string | null
+  password_set: boolean
+  password_hint: string | null
+  configured: boolean
+}
+
+export interface KindleSettings {
+  /** Largest EPUB mailed as is, in MB (2^20 bytes). */
+  size_limit_mb: number
+}
+
 export interface AppSettings {
   ai: Record<AIKind, AIProfile>
   metadata: MetadataSettings
+  smtp: SMTPSettings
+  kindle: KindleSettings
+}
+
+/** Omit a field to keep it; `null` or `''` clears it. */
+export interface SMTPSettingsPatch {
+  host?: string | null
+  port?: number | null
+  security?: SMTPSecurity
+  username?: string | null
+  password?: string | null
+  from_email?: string | null
 }
 
 /** Omit a field to keep it; `null` or `''` clears it. */
@@ -290,6 +326,66 @@ export interface AIProfilePatch {
 export interface SettingsPatch {
   ai?: Partial<Record<AIKind, AIProfilePatch>>
   metadata?: Partial<Omit<MetadataSettings, 'providers'>> & { providers?: Partial<Record<ProviderName, boolean>> }
+  smtp?: SMTPSettingsPatch
+  kindle?: Partial<KindleSettings>
+}
+
+// --- Kindle & delivery ----------------------------------------------------------------------
+
+export type SendStatus = 'sent' | 'failed'
+
+export interface SendBadge {
+  kindle_target_id: number | null
+  /** The Kindle's name, or the address once the Kindle was removed. */
+  target_name: string | null
+  status: SendStatus | string
+  sent_at: string
+}
+
+export interface SendLog {
+  id: number
+  book_id: number
+  book_title: string
+  library_id: number
+  kindle_target_id: number | null
+  target_name: string | null
+  recipient: string | null
+  sent_at: string
+  file_size_bytes: number | null
+  status: SendStatus | string
+  error_message: string | null
+  compressed: boolean
+  job_id: number | null
+}
+
+export interface SendLogPage {
+  items: SendLog[]
+  total: number
+}
+
+export interface LibraryBrief {
+  id: number
+  name: string
+  slug: string
+}
+
+export interface KindleTarget {
+  id: number
+  name: string
+  email: string
+  created_at: string
+  default_for: LibraryBrief[]
+  last_send: SendLog | null
+}
+
+export interface KindleTargetInput {
+  name: string
+  email: string
+}
+
+export interface SendRequest {
+  kindle_target_id?: number | null
+  compress_if_needed?: boolean
 }
 
 export const CALIBRE_FORMATS = ['mobi', 'azw3', 'fb2', 'docx', 'rtf', 'txt'] as const

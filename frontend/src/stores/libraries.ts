@@ -34,6 +34,17 @@ export const useLibrariesStore = defineStore('libraries', () => {
     return lib
   }
 
+  async function setDefaultKindle(id: number, targetId: number | null) {
+    const lib = await librariesApi.update(id, { default_kindle_target_id: targetId })
+    items.value = items.value.map((l) => (l.id === id ? lib : l))
+    return lib
+  }
+
+  /** Reload after a change made elsewhere (e.g. the first Kindle became every default). */
+  async function refresh() {
+    items.value = await librariesApi.list()
+  }
+
   async function remove(id: number) {
     await librariesApi.remove(id)
     items.value = items.value.filter((l) => l.id !== id)
@@ -45,5 +56,19 @@ export const useLibrariesStore = defineStore('libraries', () => {
     )
   }
 
-  return { items, loaded, activeSlug, active, load, bySlug, byId, create, rename, remove, adjustCount }
+  return {
+    items,
+    loaded,
+    activeSlug,
+    active,
+    load,
+    refresh,
+    bySlug,
+    byId,
+    create,
+    rename,
+    setDefaultKindle,
+    remove,
+    adjustCount,
+  }
 })

@@ -11,6 +11,7 @@ import MoveCopyDialog, { type MoveCopyMode } from '@/components/MoveCopyDialog.v
 import NavToggle from '@/components/NavToggle.vue'
 import SearchControl from '@/components/SearchControl.vue'
 import SelectionBar from '@/components/SelectionBar.vue'
+import SendDialog from '@/components/SendDialog.vue'
 import SortMenu from '@/components/SortMenu.vue'
 import { useSelection } from '@/composables/useSelection'
 import { plural } from '@/lib/format'
@@ -202,6 +203,14 @@ async function bulkEnrich() {
   }
 }
 
+const sendState = ref({ open: false, ids: [] as number[] })
+const sendBooks = computed(() =>
+  sendState.value.ids.map((id) => books.byId.get(id)).filter((b): b is Book => !!b),
+)
+function openSend(ids: number[]) {
+  sendState.value = { open: true, ids }
+}
+
 const moveCopy = ref({ open: false, mode: 'move' as MoveCopyMode, ids: [] as number[] })
 function openMoveCopy(mode: MoveCopyMode) {
   moveCopy.value = { open: true, mode, ids: selection.ids.value }
@@ -326,6 +335,8 @@ onActivated(() => {
         :morph-book-id="books.morphBookId"
         @open="openBook"
         @favorite="toggleFavorite"
+        @read="(b: Book) => router.push({ name: 'reader', params: { id: b.id } })"
+        @send="(b: Book) => openSend([b.id])"
         @hover="books.prefetch($event.id)"
       />
       <div v-else-if="!books.loading" class="empty mx-auto max-w-md pt-[12vh] text-center">
@@ -358,6 +369,7 @@ onActivated(() => {
       :count="selection.count.value"
       :all-favorite="allFavorite"
       :can-copy="libraries.items.length > 1"
+      @send="openSend(selection.ids.value)"
       @move="openMoveCopy('move')"
       @copy="openMoveCopy('copy')"
       @favorite="bulkFavorite"
@@ -385,6 +397,7 @@ onActivated(() => {
         :pending="pendingFiles"
         @added="onBookAdded"
       />
+      <SendDialog v-model:open="sendState.open" :books="sendBooks" :library-id="library.id" @sent="announce" />
       <MoveCopyDialog
         v-model:open="moveCopy.open"
         :library-id="library.id"

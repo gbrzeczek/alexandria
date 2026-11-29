@@ -9,7 +9,7 @@ import {
 } from 'reka-ui'
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
-import { booksApi, type BookDetail, type BookUpdate, type ConvertMode } from '@/api'
+import { booksApi, kindleApi, type BookDetail, type BookUpdate, type ConvertMode, type SendLog } from '@/api'
 import AppIcon from '@/components/AppIcon.vue'
 import BookCover from '@/components/BookCover.vue'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
@@ -20,7 +20,10 @@ import HintTip from '@/components/HintTip.vue'
 import InfoTip from '@/components/InfoTip.vue'
 import MoveCopyDialog, { type MoveCopyMode } from '@/components/MoveCopyDialog.vue'
 import NavToggle from '@/components/NavToggle.vue'
+import SendDialog from '@/components/SendDialog.vue'
+import SendHistory from '@/components/SendHistory.vue'
 import { formatBytes, formatDate, formatRelative, languageName } from '@/lib/format'
+import { badgeLabel } from '@/lib/send'
 import { useBooksStore } from '@/stores/books'
 import { useFoldersStore } from '@/stores/folders'
 import { isActive, useJobsStore } from '@/stores/jobs'
@@ -159,6 +162,47 @@ watch(
 watch([lookingUp, fetchingCover], ([a, b]) => {
   if ((a || b) && !releaseFast) releaseFast = jobs.watchFast()
 })
+
+// --- Send to Kindle ----------------------------------------------------------------------------
+
+const sendOpen = ref(false)
+const sendStatus = ref<string | null>(null)
+const history = ref<SendLog[]>([])
+const retrying = ref(new Set<number>())
+const sendJobs = computed(() =>
+  jobs.items.filter((j) => j.type === 'send' && j.book_id === id.value && isActive(j)).length,
+)
+const sendingNow = computed(() => sendJobs.value > 0)
+
+async function loadHistory() {
+  try {
+    history.value = (await kindleApi.bookLogs(id.value)).items
+  } catch {
+    history.value = []
+  }
+}
+watch(id, () => loadHistory(), { immediate: true })
+// A send finished: the history and badges change (the jobs store refreshes the detail).
+watch(sendJobs, (now, before) => {
+  if (now < before) loadHistory()
+  if (now && !releaseFast) releaseFast = jobs.watchFast()
+})
+
+async function retrySend(log: SendLog) {
+  if (log.kindle_target_id === null) return
+  retrying.value = new Set([...retrying.value, log.id])
+  try {
+    await kindleApi.send(id.value, { kindle_target_id: log.kindle_target_id, compress_if_needed: true })
+    sendStatus.value = `Sending again to ${log.target_name}`
+    jobs.poke()
+  } catch (e) {
+    sendStatus.value = (e as Error).message
+  } finally {
+    const next = new Set(retrying.value)
+    next.delete(log.id)
+    retrying.value = next
+  }
+}
 
 // --- Editing -----------------------------------------------------------------------------------
 
@@ -389,12 +433,19 @@ function back() {
           </div>
 
           <div class="mt-8 flex flex-wrap items-center gap-3">
-            <HintTip text="The reader arrives in a later version">
+            <RouterLink
+              v-if="detail?.asset.epub_ready"
+              :to="{ name: 'reader', params: { id: summary.id } }"
+              class="btn btn-primary"
+            >
+              Read
+            </RouterLink>
+            <HintTip v-else :text="converting ? 'Readable once the EPUB is ready' : 'There is no EPUB yet; convert the book first'">
               <span class="btn btn-primary opacity-45" tabindex="0" aria-disabled="true">Read</span>
             </HintTip>
-            <HintTip text="Sending to Kindle arrives in a later version">
-              <span class="btn btn-secondary opacity-45" tabindex="0" aria-disabled="true">Send to Kindle</span>
-            </HintTip>
+            <button type="button" class="btn btn-secondary" :disabled="!detail" @click="sendOpen = true">
+              {{ sendingNow ? 'Sending…' : 'Send to Kindle' }}
+            </button>
             <button type="button" class="link px-2.5 text-[16px]" :disabled="!detail" @click="startEdit">Edit</button>
             <button
               type="button"
@@ -437,6 +488,7 @@ function back() {
               </DropdownMenuPortal>
             </DropdownMenuRoot>
           </div>
+          <p v-if="sendStatus" class="mt-3 text-[13px] text-ink-muted" role="status">{{ sendStatus }}</p>
 
           <p v-if="detail?.description" class="font-reading mt-8 max-w-[62ch] whitespace-pre-line text-[16px] leading-[1.75]">
             {{ detail.description }}
@@ -547,6 +599,14 @@ function back() {
               </RouterLink>
             </dd>
           </template>
+          <template v-if="detail.sends.length">
+            <dt class="text-ink-muted">Kindle</dt>
+            <dd class="flex flex-col gap-0.5">
+              <span v-for="b in detail.sends" :key="b.kindle_target_id ?? b.target_name ?? b.sent_at" :class="b.status === 'sent' ? '' : 'text-danger'">
+                {{ badgeLabel(b) }}
+              </span>
+            </dd>
+          </template>
           <dt class="text-ink-muted">ISBN</dt>
           <dd>
             <span v-if="detail.isbn" class="tabular-nums">{{ detail.isbn }}</span>
@@ -583,7 +643,18 @@ function back() {
       </section>
     </div>
 
+    <section v-if="detail && history.length" class="mt-12 max-w-[1040px]" aria-labelledby="history-h">
+      <h2 id="history-h" class="label-caps mb-1.5">Delivery history</h2>
+      <SendHistory :logs="history" :retrying="retrying" @retry="retrySend" />
+    </section>
+
     <template v-if="detail">
+      <SendDialog
+        v-model:open="sendOpen"
+        :books="[detail]"
+        :library-id="detail.library_id"
+        @sent="(m: string) => { sendStatus = m; jobs.poke() }"
+      />
       <MoveCopyDialog
         v-model:open="moveCopy.open"
         :library-id="detail.library_id"

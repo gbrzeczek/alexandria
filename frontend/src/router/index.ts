@@ -14,6 +14,13 @@ const router = createRouter({
       name: 'book',
       component: () => import('@/views/BookDetailView.vue'),
     },
+    {
+      path: '/books/:id(\\d+)/read',
+      name: 'reader',
+      component: () => import('@/views/ReaderView.vue'),
+      meta: { fullscreen: true },
+    },
+    { path: '/kindle', name: 'kindle', component: () => import('@/views/KindleView.vue') },
     { path: '/jobs', name: 'jobs', component: () => import('@/views/JobsView.vue') },
     { path: '/settings', name: 'settings', component: () => import('@/views/SettingsView.vue') },
     { path: '/:pathMatch(.*)*', name: 'not-found', component: () => import('@/views/NotFoundView.vue') },

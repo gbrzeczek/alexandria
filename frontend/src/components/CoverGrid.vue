@@ -28,6 +28,7 @@ import {
   type CoverRow,
   type Rect,
 } from '@/lib/gridLayout'
+import { badgeLabel, latestSent } from '@/lib/send'
 import AppIcon from './AppIcon.vue'
 import BookCover from './BookCover.vue'
 
@@ -51,6 +52,8 @@ const emit = defineEmits<{
   open: [book: Book]
   favorite: [book: Book]
   hover: [book: Book]
+  read: [book: Book]
+  send: [book: Book]
 }>()
 
 const VIRTUALIZE_ABOVE = 200
@@ -555,16 +558,43 @@ defineExpose({ layout })
               >
                 {{ STATUS_LABEL[book.conversion_status] }}
               </div>
+              <div v-else-if="latestSent(book)" class="font-display mt-1 truncate text-[12px] italic text-on-accent/80">
+                {{ badgeLabel(latestSent(book)!) }}
+              </div>
             </div>
-            <button
-              type="button"
-              tabindex="-1"
-              class="fav -mr-1.5 -mb-1 flex h-8 w-8 shrink-0 items-center justify-center text-on-accent"
-              :aria-label="book.is_favorite ? 'Remove from favorites' : 'Add to favorites'"
-              @click.stop.prevent="emit('favorite', book)"
-            >
-              <AppIcon name="heart" :size="16" :filled="book.is_favorite" />
-            </button>
+            <div class="quick -mr-1.5 -mb-1 flex shrink-0 items-center">
+              <button
+                v-if="book.conversion_status === 'ready'"
+                type="button"
+                tabindex="-1"
+                class="quick-btn"
+                aria-label="Read"
+                title="Read"
+                @click.stop.prevent="emit('read', book)"
+              >
+                <AppIcon name="book" :size="16" />
+              </button>
+              <button
+                v-if="book.conversion_status === 'ready'"
+                type="button"
+                tabindex="-1"
+                class="quick-btn"
+                aria-label="Send to Kindle"
+                title="Send to Kindle"
+                @click.stop.prevent="emit('send', book)"
+              >
+                <AppIcon name="send" :size="15" />
+              </button>
+              <button
+                type="button"
+                tabindex="-1"
+                class="fav quick-btn"
+                :aria-label="book.is_favorite ? 'Remove from favorites' : 'Add to favorites'"
+                @click.stop.prevent="emit('favorite', book)"
+              >
+                <AppIcon name="heart" :size="16" :filled="book.is_favorite" />
+              </button>
+            </div>
           </div>
           <span
             v-if="STATUS_LABEL[book.conversion_status]"
@@ -663,8 +693,22 @@ defineExpose({ layout })
   -webkit-touch-callout: none;
   -webkit-tap-highlight-color: transparent;
 }
-.fav {
-  opacity: 0.9;
+.quick-btn {
+  display: flex;
+  width: 28px;
+  height: 32px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 2px;
+  color: var(--color-on-accent);
+  opacity: 0.85;
+  transition:
+    opacity var(--duration-hover) var(--ease-calm),
+    background-color var(--duration-hover) var(--ease-calm);
+}
+.quick-btn:hover {
+  opacity: 1;
+  background: rgb(251 245 236 / 0.12);
 }
 
 /* Phones and tablets: no hover, so a quiet caption stays on the bottom edge. */
@@ -684,6 +728,10 @@ defineExpose({ layout })
   .cover-overlay .font-display {
     font-size: 14px;
     line-height: 1.15;
+  }
+  /* The caption keeps only the favorite; reading and sending live on the book page. */
+  .quick-btn:not(.fav) {
+    display: none;
   }
   .cover-lift,
   .cover:hover .cover-lift {

@@ -1,6 +1,17 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, reactive, ref } from 'vue'
-import type { AIKind, AIProfile, AIProfilePatch, MetadataSettings, ProviderName, SettingsPatch } from '@/api'
+import { RouterLink } from 'vue-router'
+import type {
+  AIKind,
+  AIProfile,
+  AIProfilePatch,
+  AppSettings,
+  MetadataSettings,
+  ProviderName,
+  SettingsPatch,
+  SMTPSecurity,
+  SMTPSettingsPatch,
+} from '@/api'
 import InfoTip from '@/components/InfoTip.vue'
 import NavToggle from '@/components/NavToggle.vue'
 import { useSettingsStore } from '@/stores/settings'
@@ -36,6 +47,7 @@ onMounted(async () => {
     const s = await settings.load(true)
     reset('text', s.ai.text)
     reset('vision', s.ai.vision)
+    resetSmtp(s)
   } catch (e) {
     error.value = (e as Error).message
   }
@@ -117,6 +129,97 @@ async function save() {
   } catch (e) {
     error.value = (e as Error).message
     saveState.value = 'error'
+  }
+}
+
+// --- Email for Kindle (SMTP) --------------------------------------------------------------------
+
+const DEFAULT_PORTS: Record<SMTPSecurity, number> = { starttls: 587, ssl: 465, none: 25 }
+const smtp = reactive({
+  host: '',
+  port: '',
+  security: 'starttls' as SMTPSecurity,
+  username: '',
+  from_email: '',
+  /** null: keep the stored password. */
+  password: null as string | null,
+  replacing: true,
+  limit: '20',
+})
+const smtpState = ref<'idle' | 'saving' | 'saved' | 'error'>('idle')
+const smtpError = ref<string | null>(null)
+const passwordInput = ref<HTMLInputElement | null>(null)
+
+function resetSmtp(s: AppSettings) {
+  Object.assign(smtp, {
+    host: s.smtp.host ?? '',
+    port: s.smtp.port ? String(s.smtp.port) : '',
+    security: s.smtp.security,
+    username: s.smtp.username ?? '',
+    from_email: s.smtp.from_email ?? '',
+    password: null,
+    replacing: !s.smtp.password_set,
+    limit: String(s.kindle.size_limit_mb),
+  })
+}
+
+function useGmail() {
+  smtp.host = 'smtp.gmail.com'
+  smtp.port = '587'
+  smtp.security = 'starttls'
+  if (!smtp.from_email && smtp.username.includes('@')) smtp.from_email = smtp.username
+}
+
+function smtpPatch(): { smtp?: SMTPSettingsPatch; kindle?: { size_limit_mb: number } } {
+  const cur = settings.data
+  if (!cur) return {}
+  const patch: SMTPSettingsPatch = {}
+  const text = (v: string) => v.trim() || null
+  if (text(smtp.host) !== cur.smtp.host) patch.host = text(smtp.host)
+  const port = smtp.port.trim() ? Number(smtp.port) : null
+  if (port !== cur.smtp.port) patch.port = port
+  if (smtp.security !== cur.smtp.security) patch.security = smtp.security
+  if (text(smtp.username) !== cur.smtp.username) patch.username = text(smtp.username)
+  if (text(smtp.from_email) !== cur.smtp.from_email) patch.from_email = text(smtp.from_email)
+  if (smtp.replacing && smtp.password !== null && (smtp.password.trim() || cur.smtp.password_set)) {
+    patch.password = smtp.password.trim() || null
+  }
+  const out: { smtp?: SMTPSettingsPatch; kindle?: { size_limit_mb: number } } = {}
+  if (Object.keys(patch).length) out.smtp = patch
+  const limit = Number(smtp.limit)
+  if (smtp.limit.trim() && Number.isFinite(limit) && limit !== cur.kindle.size_limit_mb) {
+    out.kindle = { size_limit_mb: limit }
+  }
+  return out
+}
+
+const smtpDirty = computed(() => Object.keys(smtpPatch()).length > 0)
+
+const smtpStatus = computed(() => {
+  const s = settings.data?.smtp
+  if (!s?.configured) return { label: 'Not set', cls: 'text-ink-muted' }
+  if (s.username && !s.password_set) return { label: 'No password', cls: 'text-ink-muted' }
+  return { label: 'Ready', cls: 'text-success' }
+})
+
+async function replacePassword() {
+  smtp.replacing = true
+  smtp.password = ''
+  await nextTick()
+  passwordInput.value?.focus()
+}
+
+async function saveSmtp() {
+  smtpState.value = 'saving'
+  smtpError.value = null
+  try {
+    const s = await settings.update(smtpPatch())
+    resetSmtp(s)
+    smtpState.value = 'saved'
+    setTimeout(() => smtpState.value === 'saved' && (smtpState.value = 'idle'), 1800)
+  } catch (e) {
+    smtpError.value = (e as Error).message
+    smtpState.value = 'error'
   }
 }
 
@@ -277,6 +380,142 @@ async function setMetadata(patch: NonNullable<SettingsPatch['metadata']>) {
               aria-live="polite"
             >
               {{ saveState === 'error' ? error : 'Saved' }}
+            </span>
+          </div>
+        </div>
+      </form>
+
+      <form v-if="settings.data" id="smtp" class="settings-section" @submit.prevent="saveSmtp">
+        <div class="section-lead">
+          <h2 class="font-display text-[22px] font-normal">
+            Email for Kindle
+            <InfoTip
+              label="About sending email"
+              text="Books go to your Kindles as email attachments through this account. Add its address to Amazon's Approved Personal Document E-mail List. The password is stored encrypted and never shown again."
+            />
+          </h2>
+          <RouterLink :to="{ name: 'kindle' }" class="link mt-1 text-[15px]">Manage Kindles</RouterLink>
+        </div>
+
+        <div class="min-w-0 flex-[999_1_420px]">
+          <fieldset class="ai-card">
+            <legend class="sr-only">SMTP server</legend>
+            <div class="flex items-baseline gap-3">
+              <span class="font-display flex-1 text-[18px]" aria-hidden="true">SMTP server</span>
+              <button type="button" class="link text-[15px]" @click="useGmail">Use Gmail</button>
+              <InfoTip
+                label="About Gmail"
+                text="Fills in smtp.gmail.com, port 587 and STARTTLS. Gmail needs an App Password (Google Account › Security › App passwords), not your usual password; use your Gmail address as the username."
+              />
+              <span class="text-[12px]" :class="smtpStatus.cls">{{ smtpStatus.label }}</span>
+            </div>
+
+            <div class="grid grid-cols-[2fr_1fr_1fr] gap-5 max-sm:grid-cols-1">
+              <label class="flex flex-col gap-1">
+                <span class="label-caps">Server</span>
+                <input v-model="smtp.host" class="field text-[14px]" placeholder="smtp.gmail.com" spellcheck="false" autocomplete="off" />
+              </label>
+              <label class="flex flex-col gap-1">
+                <span class="label-caps">Port</span>
+                <input
+                  v-model="smtp.port"
+                  class="field text-[14px] tabular-nums"
+                  inputmode="numeric"
+                  pattern="\d{1,5}"
+                  :placeholder="String(DEFAULT_PORTS[smtp.security])"
+                />
+              </label>
+              <label class="flex flex-col gap-1">
+                <span class="label-caps">Security</span>
+                <select v-model="smtp.security" class="field text-[14px]">
+                  <option value="starttls">STARTTLS</option>
+                  <option value="ssl">SSL/TLS</option>
+                  <option value="none">None</option>
+                </select>
+              </label>
+            </div>
+
+            <div class="grid grid-cols-2 gap-5 max-sm:grid-cols-1">
+              <label class="flex flex-col gap-1">
+                <span class="label-caps">Username</span>
+                <input v-model="smtp.username" class="field text-[14px]" placeholder="you@gmail.com" spellcheck="false" autocomplete="off" />
+              </label>
+              <div class="flex flex-col gap-1">
+                <label for="smtp-password" class="label-caps">Password</label>
+                <div
+                  v-if="!smtp.replacing && settings.data.smtp.password_set"
+                  class="flex min-h-9 items-center gap-2.5 border-b-[0.5px] border-line-strong"
+                >
+                  <span id="smtp-password" class="flex-1 truncate text-[14px] tabular-nums text-ink-muted">
+                    {{ settings.data.smtp.password_hint }}
+                  </span>
+                  <button type="button" class="link text-[15px]" @click="replacePassword">Replace</button>
+                </div>
+                <div v-else class="flex items-center gap-2.5">
+                  <input
+                    id="smtp-password"
+                    ref="passwordInput"
+                    v-model="smtp.password"
+                    type="password"
+                    class="field flex-1 text-[14px]"
+                    :placeholder="settings.data.smtp.password_set ? 'New password (empty removes it)' : 'App password'"
+                    autocomplete="new-password"
+                    spellcheck="false"
+                  />
+                  <button
+                    v-if="settings.data.smtp.password_set"
+                    type="button"
+                    class="link text-[15px]"
+                    @click="(smtp.replacing = false), (smtp.password = null)"
+                  >
+                    Keep
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-[2fr_1fr] gap-5 max-sm:grid-cols-1">
+              <label class="flex flex-col gap-1">
+                <span class="label-caps flex items-center">
+                  From address
+                  <InfoTip
+                    label="About the sender address"
+                    text="The address Amazon sees. It must be on your Approved Personal Document E-mail List. Empty uses the username."
+                  />
+                </span>
+                <input
+                  v-model="smtp.from_email"
+                  type="email"
+                  class="field text-[14px]"
+                  :placeholder="smtp.username.includes('@') ? smtp.username : 'you@gmail.com'"
+                  spellcheck="false"
+                  autocomplete="off"
+                />
+              </label>
+              <label class="flex flex-col gap-1">
+                <span class="label-caps flex items-center">
+                  Size limit (MB)
+                  <InfoTip
+                    label="About the size limit"
+                    text="Larger EPUBs are not sent unless you choose to shrink their images. Mail encoding adds about a third, so 20 MB becomes roughly 27 MB on the wire."
+                  />
+                </span>
+                <input v-model="smtp.limit" class="field text-[14px] tabular-nums" inputmode="decimal" />
+              </label>
+            </div>
+          </fieldset>
+
+          <div class="mt-5 flex items-center gap-4">
+            <button type="submit" class="btn btn-primary" :disabled="!smtpDirty || smtpState === 'saving'">Save changes</button>
+            <span
+              class="text-[13px] transition-opacity duration-200"
+              :class="[
+                smtpState === 'error' ? 'text-danger' : 'text-ink-muted',
+                smtpState === 'saved' || smtpState === 'error' ? 'opacity-100' : 'opacity-0',
+              ]"
+              aria-live="polite"
+            >
+              {{ smtpState === 'error' ? smtpError : 'Saved' }}
             </span>
           </div>
         </div>

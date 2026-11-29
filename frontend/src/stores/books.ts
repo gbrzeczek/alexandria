@@ -26,6 +26,9 @@ export function summaryOf(d: BookDetail): Partial<Book> {
     cover_version,
     conversion_status,
     updated_at,
+    last_sent_at,
+    epub_size_bytes,
+    sends,
   } = d
   return {
     title,
@@ -40,6 +43,9 @@ export function summaryOf(d: BookDetail): Partial<Book> {
     cover_version,
     conversion_status,
     updated_at,
+    last_sent_at,
+    epub_size_bytes,
+    sends,
   }
 }
 

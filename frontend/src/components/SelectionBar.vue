@@ -4,6 +4,7 @@ import HintTip from './HintTip.vue'
 
 defineProps<{ count: number; allFavorite: boolean; canCopy: boolean }>()
 defineEmits<{
+  send: []
   move: []
   copy: []
   favorite: []
@@ -22,11 +23,9 @@ defineEmits<{
       aria-label="Selected books"
     >
       <span class="mr-2 whitespace-nowrap tabular-nums">{{ count }} selected</span>
-      <HintTip text="Sending to Kindle arrives in a later version" side="top">
-        <span tabindex="0" class="bar-btn opacity-45" aria-disabled="true">
-          <AppIcon name="send" :size="16" />Send to Kindle
-        </span>
-      </HintTip>
+      <button type="button" class="bar-btn" @click="$emit('send')">
+        <AppIcon name="send" :size="16" />Send to Kindle
+      </button>
       <button type="button" class="bar-btn" @click="$emit('move')">
         <AppIcon name="folder" :size="16" />Move to folder
       </button>

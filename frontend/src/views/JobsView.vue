@@ -88,6 +88,10 @@ function method(job: Job): string {
     }
   }
   if (job.type === 'writeback') return 'Metadata into book.epub'
+  if (job.type === 'send') {
+    const to = job.payload.target_name ? `To ${String(job.payload.target_name)}` : 'To Kindle'
+    return job.payload.compress_if_needed ? `${to} · shrink images if needed` : to
+  }
   return resolvedMethod(job.format, (job.payload.mode as ConvertMode | undefined) ?? 'auto')
 }
 
