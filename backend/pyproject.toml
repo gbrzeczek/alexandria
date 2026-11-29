@@ -45,6 +45,7 @@ ignore = ["B008"]
 # Polish text, typographic quotes and mojibake samples are intentional here.
 "app/services/sanitizer.py" = ["RUF001", "RUF002", "RUF003"]
 "app/services/converter/*" = ["RUF001", "RUF002", "RUF003"]
+"app/services/metadata/*" = ["RUF001", "RUF002", "RUF003"]
 "tests/*" = ["RUF001", "RUF002", "RUF003"]
 
 [tool.pytest.ini_options]

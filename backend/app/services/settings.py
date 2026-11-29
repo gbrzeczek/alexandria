@@ -12,7 +12,15 @@ from sqlalchemy.orm import Session
 
 from app.core.crypto import SecretBox, SecretError, mask
 from app.models import Setting, utcnow
-from app.schemas import AIProfileOut, AIProfilePatch, AISettingsOut, SettingsOut, SettingsPatch
+from app.schemas import (
+    AIProfileOut,
+    AIProfilePatch,
+    AISettingsOut,
+    MetadataSettingsOut,
+    MetadataSettingsPatch,
+    SettingsOut,
+    SettingsPatch,
+)
 
 AIKind = Literal["text", "vision"]
 
@@ -78,11 +86,43 @@ def _profile_out(session: Session, box: SecretBox, kind: AIKind) -> AIProfileOut
     )
 
 
+def metadata_settings(session: Session) -> MetadataSettingsOut:
+    """Enrichment preferences (key ``metadata``) with defaults for anything unset."""
+    from app.services.metadata.providers import DEFAULT_ENABLED
+
+    data = _get_json(session, "metadata", {}) or {}
+    stored = data.get("providers") or {}
+    providers = {name: bool(stored.get(name, on)) for name, on in DEFAULT_ENABLED.items()}
+    return MetadataSettingsOut(
+        providers=providers,
+        lookup_on_upload=bool(data.get("lookup_on_upload", True)),
+        ai_cleanup=bool(data.get("ai_cleanup", True)),
+    )
+
+
+def _patch_metadata(session: Session, patch: MetadataSettingsPatch) -> None:
+    from app.services.metadata.providers import DEFAULT_ENABLED
+
+    data = dict(_get_json(session, "metadata", {}) or {})
+    if patch.providers is not None:
+        providers = dict(data.get("providers") or {})
+        for name, on in patch.providers.items():
+            if name in DEFAULT_ENABLED:
+                providers[name] = bool(on)
+        data["providers"] = providers
+    for name in ("lookup_on_upload", "ai_cleanup"):
+        value = getattr(patch, name)
+        if value is not None:
+            data[name] = value
+    _put_json(session, "metadata", data)
+
+
 def read(session: Session, box: SecretBox) -> SettingsOut:
     return SettingsOut(
         ai=AISettingsOut(
             text=_profile_out(session, box, "text"), vision=_profile_out(session, box, "vision")
-        )
+        ),
+        metadata=metadata_settings(session),
     )
 
 
@@ -107,6 +147,8 @@ def update(session: Session, box: SecretBox, patch: SettingsPatch) -> SettingsOu
             _patch_profile(session, box, "text", patch.ai.text)
         if patch.ai.vision is not None:
             _patch_profile(session, box, "vision", patch.ai.vision)
+    if patch.metadata is not None:
+        _patch_metadata(session, patch.metadata)
     session.commit()
     return read(session, box)
 

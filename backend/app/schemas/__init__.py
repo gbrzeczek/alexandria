@@ -2,7 +2,7 @@
 
 from datetime import datetime
 from enum import StrEnum
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -87,6 +87,7 @@ class AssetOut(ORM):
     epub_ready: bool
     epub_size_bytes: int | None
     has_cover: bool = False
+    cover_source: str | None = None
 
 
 class BookOut(ORM):
@@ -104,6 +105,9 @@ class BookOut(ORM):
     conversion_status: str
     format: str
     has_cover: bool
+    # Dominant colour shown while the cover loads, and its cache key (``?v=`` on the cover URL).
+    cover_color: str | None = None
+    cover_version: str | None = None
     created_at: datetime
     updated_at: datetime
     last_sent_at: datetime | None = None
@@ -118,7 +122,11 @@ class LibraryRef(BaseModel):
 
 class BookDetail(BookOut):
     description: str | None
+    publisher: str | None = None
     notes: str | None
+    # Where each metadata field came from: filename, ai, embedded, provider:<name>, applied:…, user.
+    metadata_sources: dict[str, str] = {}
+    enriched_at: datetime | None = None
     asset: AssetOut
     folder_path: list[FolderOut] = []
     also_in: list[LibraryRef] = []
@@ -139,6 +147,7 @@ class BookUpdate(BaseModel):
     language: str | None = Field(default=None, max_length=16)
     isbn: str | None = Field(default=None, max_length=32)
     published_year: int | None = Field(default=None, ge=0, le=9999)
+    publisher: str | None = Field(default=None, max_length=512)
     description: str | None = None
     notes: str | None = None
     is_favorite: bool | None = None
@@ -169,6 +178,7 @@ class BulkAction(StrEnum):
     unfavorite = "unfavorite"
     send = "send"
     convert = "convert"
+    enrich = "enrich"
     delete = "delete"
 
 
@@ -243,12 +253,50 @@ class JobOut(BaseModel):
 
 class JobDetail(JobOut):
     log_text: str
+    # What the job produced for the UI; for ``enrich``: query, candidates, provider outcomes.
+    result: dict[str, Any] | None = None
 
 
 class JobPage(BaseModel):
     items: list[JobOut]
     total: int
     active: int
+
+
+# --- Metadata & covers -----------------------------------------------------------------
+
+
+class EnrichRequest(BaseModel):
+    """``query`` searches by free text (title, author or ISBN) instead of the book's fields."""
+
+    query: str | None = Field(default=None, max_length=300)
+    auto_apply: bool = False
+    lookup: bool = True
+
+
+class MetadataValues(BaseModel):
+    title: str | None = Field(default=None, max_length=1024)
+    author: str | None = Field(default=None, max_length=1024)
+    series: str | None = Field(default=None, max_length=1024)
+    series_index: float | None = None
+    language: str | None = Field(default=None, max_length=16)
+    isbn: str | None = Field(default=None, max_length=32)
+    published_year: int | None = Field(default=None, ge=0, le=9999)
+    publisher: str | None = Field(default=None, max_length=512)
+    description: str | None = Field(default=None, max_length=20_000)
+
+
+class EnrichApply(BaseModel):
+    """Values the operator picked from a candidate. Only the fields sent are changed."""
+
+    provider: str | None = Field(default=None, max_length=32)
+    fields: MetadataValues = MetadataValues()
+    cover_url: str | None = Field(default=None, max_length=2000)
+
+
+class BookJobResponse(BaseModel):
+    book: BookDetail
+    job: JobDetail | None = None
 
 
 # --- Settings ------------------------------------------------------------------------------
@@ -267,8 +315,15 @@ class AISettingsOut(BaseModel):
     vision: AIProfileOut
 
 
+class MetadataSettingsOut(BaseModel):
+    providers: dict[str, bool]
+    lookup_on_upload: bool = True
+    ai_cleanup: bool = True
+
+
 class SettingsOut(BaseModel):
     ai: AISettingsOut
+    metadata: MetadataSettingsOut
 
 
 class AIProfilePatch(BaseModel):
@@ -294,5 +349,12 @@ class AISettingsPatch(BaseModel):
     vision: AIProfilePatch | None = None
 
 
+class MetadataSettingsPatch(BaseModel):
+    providers: dict[str, bool] | None = None
+    lookup_on_upload: bool | None = None
+    ai_cleanup: bool | None = None
+
+
 class SettingsPatch(BaseModel):
     ai: AISettingsPatch | None = None
+    metadata: MetadataSettingsPatch | None = None

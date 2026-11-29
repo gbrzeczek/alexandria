@@ -2,12 +2,14 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app.core.config import Settings
 from app.main import create_app
+from app.services.metadata.http import PoliteClient
 from app.services.worker import Worker
 
 API = "/api/v1"
@@ -22,12 +24,29 @@ def settings(tmp_path: Path) -> Settings:
         max_upload_bytes=1024 * 1024,
         worker_concurrency=0,
         calibre_bin="ebook-convert-not-installed",
+        # Upload does not queue enrich jobs in tests unless a test turns this on.
+        enrich_on_upload=False,
     )
+
+
+def _no_network(request: httpx.Request) -> httpx.Response:
+    raise AssertionError(f"test tried to reach the network: {request.url}")
+
+
+def use_transport(app: FastAPI, transport: httpx.BaseTransport) -> PoliteClient:
+    """Point metadata HTTP at ``transport`` (an ``httpx.MockTransport``); no sleeping."""
+    app.state.metadata_http.close()
+    client = PoliteClient(app.state.db, transport=transport, sleep=lambda _s: None, check_host=None)
+    app.state.metadata_http = client
+    app.state.enrich_handler.http = client
+    return client
 
 
 @pytest.fixture
 def app(settings: Settings) -> FastAPI:
-    return create_app(settings)
+    app = create_app(settings)
+    use_transport(app, httpx.MockTransport(_no_network))
+    return app
 
 
 @pytest.fixture

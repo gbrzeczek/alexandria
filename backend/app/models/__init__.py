@@ -86,6 +86,11 @@ class BookAsset(Base):
     epub_ready: Mapped[bool] = mapped_column(Boolean, default=False)
     epub_size_bytes: Mapped[int | None] = mapped_column(BigInteger)
     cover_path: Mapped[str | None] = mapped_column(String(1024))
+    # Dominant colour (``#rrggbb``) for the loading placeholder, a short content hash used to
+    # bust caches, and where the cover came from (ranks in ``services.covers.SOURCE_RANK``).
+    cover_color: Mapped[str | None] = mapped_column(String(7))
+    cover_version: Mapped[str | None] = mapped_column(String(16))
+    cover_source: Mapped[str | None] = mapped_column(String(32))
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
 
 
@@ -110,7 +115,12 @@ class Book(Base):
     language: Mapped[str | None] = mapped_column(String(16))
     isbn: Mapped[str | None] = mapped_column(String(32))
     published_year: Mapped[int | None] = mapped_column(Integer)
+    publisher: Mapped[str | None] = mapped_column(String(512))
     description: Mapped[str | None] = mapped_column(Text)
+    # JSON object {field: source}; sources rank in ``services.metadata.fields.SOURCE_RANK``.
+    # Automatic enrichment never overwrites a field whose source ranks higher than its own.
+    metadata_sources: Mapped[str] = mapped_column(Text, default="{}")
+    enriched_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
     notes: Mapped[str | None] = mapped_column(Text)
     is_favorite: Mapped[bool] = mapped_column(Boolean, default=False)
     conversion_status: Mapped[str] = mapped_column(String(32), default="pending")
@@ -151,6 +161,8 @@ class Job(Base):
     progress_message: Mapped[str | None] = mapped_column(String(500))
     log_text: Mapped[str] = mapped_column(Text, default="")
     error_message: Mapped[str | None] = mapped_column(Text)
+    # What the job produced for the UI (e.g. metadata candidates); JSON, nullable.
+    result_json: Mapped[str | None] = mapped_column(Text)
     attempts: Mapped[int] = mapped_column(Integer, default=0)
     cancel_requested: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, index=True)
@@ -167,3 +179,17 @@ class Setting(Base):
     value_json: Mapped[str] = mapped_column(Text)
     is_secret: Mapped[bool] = mapped_column(Boolean, default=False)
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, onupdate=utcnow)
+
+
+class MetadataCache(Base):
+    """Cached responses of external metadata providers (AGENTS.md invariant 8)."""
+
+    __tablename__ = "metadata_cache"
+
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)  # sha256 of provider + URL
+    provider: Mapped[str] = mapped_column(String(32), index=True)
+    url: Mapped[str] = mapped_column(Text)
+    status_code: Mapped[int] = mapped_column(Integer)
+    body: Mapped[str] = mapped_column(Text)
+    fetched_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    expires_at: Mapped[datetime] = mapped_column(UTCDateTime, index=True)

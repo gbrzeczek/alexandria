@@ -15,6 +15,7 @@ place atomically, so an existing ``book.epub`` stays until its replacement is re
 """
 
 import os
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -32,6 +33,7 @@ from app.services.converter import CALIBRE_FORMATS, agentic, calibre, pdf_struct
 from app.services.converter.llm import ChatClient, LLMFactory, TokenBudget
 from app.services.errors import Conflict, Invalid
 from app.services.job_base import JobContext, JobError
+from app.services.metadata.writeback import asset_lock
 from app.services.sanitizer import SanitizeError, sanitize_epub
 from app.services.storage import Storage
 from app.services.worker import Worker
@@ -132,6 +134,8 @@ class ConvertHandler:
         self.settings = settings
         self.box = box
         self.llm_factory = llm_factory
+        # (book_id, src, dst, log) -> bool: embeds current metadata into a new EPUB (enrichment).
+        self.embed_metadata: Callable[..., bool] | None = None
 
     # --- Handler protocol ---------------------------------------------------------------------
 
@@ -169,6 +173,7 @@ class ConvertHandler:
                 language=book.language if book else None,
             )
             sha, fmt, asset_id = asset.original_sha256, asset.original_format, asset.id
+            book_id = book.id if book else None
             set_asset_status(s, asset_id, ConversionStatus.converting)
             s.commit()
 
@@ -208,6 +213,16 @@ class ConvertHandler:
         except SanitizeError as exc:
             raise JobError(str(exc)) from exc
         ctx.check()
+        if self.embed_metadata is not None and book_id is not None:
+            with_meta = ctx.work_dir / "with-metadata.epub"
+            try:
+                if self.embed_metadata(
+                    book_id, staged, with_meta, lambda m: ctx.log("metadata", m)
+                ):
+                    os.replace(with_meta, staged)
+                    ctx.log("metadata", "embedded the book's metadata and cover")
+            except Exception as exc:  # metadata is a nicety; the conversion itself succeeded
+                ctx.log("metadata", f"could not embed metadata: {exc}")
         self._install(ctx, asset_id, sha, staged, report.language)
 
     # --- internals ----------------------------------------------------------------------------
@@ -285,7 +300,8 @@ class ConvertHandler:
             target = self.storage.asset_dir(sha) / EPUB_NAME
             target.parent.mkdir(parents=True, exist_ok=True)
             staged.chmod(0o644)
-            os.replace(staged, target)
+            with asset_lock(asset_id):
+                os.replace(staged, target)
             asset.epub_ready = True
             asset.epub_size_bytes = target.stat().st_size
             set_asset_status(s, asset_id, ConversionStatus.ready)

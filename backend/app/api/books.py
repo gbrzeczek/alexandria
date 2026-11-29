@@ -1,11 +1,12 @@
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, File, Form, Query, Response, UploadFile, status
+from fastapi import APIRouter, File, Form, Query, Request, Response, UploadFile, status
 from fastapi.responses import FileResponse
 
 from app.api.deps import SessionDep, SettingsDep, StorageDep, WorkerDep
 from app.schemas import (
     BookDetail,
+    BookJobResponse,
     BookOut,
     BookPage,
     BookUpdate,
@@ -13,16 +14,19 @@ from app.schemas import (
     BulkResponse,
     ConvertRequest,
     CopyRequest,
+    EnrichApply,
+    EnrichRequest,
     JobDetail,
     SortField,
     UploadResponse,
 )
 from app.services import books as service
-from app.services import conversion
+from app.services import conversion, covers, enrichment
 from app.services import folders as folder_service
 from app.services import jobs as job_service
 from app.services import libraries as library_service
-from app.services.errors import NotFound
+from app.services import settings as settings_service
+from app.services.errors import Invalid, NotFound
 
 router = APIRouter(tags=["books"])
 
@@ -75,6 +79,10 @@ def upload_books(
 ) -> UploadResponse:
     library_service.get(session, library_id)
     folder_service.get_in_library(session, library_id, folder_id)
+    enrich = None
+    if settings.enrich_on_upload:
+        prefs = settings_service.metadata_settings(session)
+        enrich = EnrichRequest(lookup=prefs.lookup_on_upload, auto_apply=True)
     results = [
         service.ingest(
             session,
@@ -85,6 +93,7 @@ def upload_books(
             folder_id,
             settings.max_upload_bytes,
             worker,
+            enrich,
         )
         for f in files
     ]
@@ -108,8 +117,11 @@ def get_book(book_id: int, session: SessionDep) -> BookDetail:
 
 
 @router.patch("/books/{book_id}", response_model=BookDetail)
-def update_book(book_id: int, data: BookUpdate, session: SessionDep) -> BookDetail:
-    service.update_book(session, book_id, data)
+def update_book(
+    book_id: int, data: BookUpdate, session: SessionDep, worker: WorkerDep
+) -> BookDetail:
+    service.update_book(session, book_id, data, worker)
+    worker.wake()  # the EPUB write-back runs in the background
     return service.detail(session, book_id)
 
 
@@ -159,3 +171,103 @@ def download_epub(book_id: int, session: SessionDep, storage: StorageDep) -> Fil
         raise NotFound("No EPUB yet; it is created by conversion")
     name = book.asset.original_filename.rsplit(".", 1)[0] + ".epub"
     return FileResponse(path, filename=name, media_type="application/epub+zip")
+
+
+# --- Metadata & covers -------------------------------------------------------------------------
+
+
+def _with_job(session: SessionDep, book_id: int, job_id: int | None) -> BookJobResponse:
+    return BookJobResponse(
+        book=service.detail(session, book_id),
+        job=job_service.detail(session, job_id) if job_id is not None else None,
+    )
+
+
+@router.post(
+    "/books/{book_id}/enrich", response_model=JobDetail, status_code=status.HTTP_202_ACCEPTED
+)
+def enrich_book(
+    book_id: int, session: SessionDep, worker: WorkerDep, req: EnrichRequest | None = None
+) -> JobDetail:
+    """Queue a lookup; candidates arrive in the job's ``result``. Never fetches here."""
+    book = service.get(session, book_id)
+    job = enrichment.enqueue_enrich(session, worker, book, req or EnrichRequest())
+    session.commit()
+    worker.wake()
+    return job_service.detail(session, job.id)
+
+
+@router.post("/books/{book_id}/enrich/apply", response_model=BookJobResponse)
+def apply_enrichment(
+    book_id: int, req: EnrichApply, session: SessionDep, worker: WorkerDep
+) -> BookJobResponse:
+    """Apply the chosen values now; the cover download and EPUB write-back run as a job."""
+    book = service.get(session, book_id)
+    job = enrichment.apply_candidate(session, worker, book, req)
+    session.commit()
+    worker.wake()
+    return _with_job(session, book_id, job.id if job else None)
+
+
+MAX_COVER_UPLOAD = 15 * 1024 * 1024
+
+
+@router.put("/books/{book_id}/cover", response_model=BookJobResponse)
+async def put_cover(
+    book_id: int,
+    request: Request,
+    session: SessionDep,
+    storage: StorageDep,
+    worker: WorkerDep,
+) -> BookJobResponse:
+    """Either a multipart ``file`` (normalized right away) or ``{"url": …}`` / a ``url`` form
+    field (downloaded by a ``cover`` job)."""
+    book = service.get(session, book_id)
+    kind = request.headers.get("content-type", "")
+    url: str | None = None
+    data: bytes | None = None
+    if kind.startswith("application/json"):
+        body = await request.json()
+        url = body.get("url") if isinstance(body, dict) else None
+    else:
+        form = await request.form(max_part_size=MAX_COVER_UPLOAD)
+        upload = form.get("file")
+        if isinstance(upload, str) or upload is None:
+            url = form.get("url") if isinstance(form.get("url"), str) else None  # type: ignore[assignment]
+        else:
+            data = await upload.read(MAX_COVER_UPLOAD + 1)
+            if len(data) > MAX_COVER_UPLOAD:
+                raise Invalid("The image is larger than 15 MB")
+    if data is not None:
+        try:
+            normalized = covers.normalize(data)
+        except covers.CoverError as exc:
+            raise Invalid(str(exc)) from exc
+        covers.install(storage, book.asset, normalized, "upload")
+        job = enrichment.enqueue_writeback(session, worker, book)
+    elif url:
+        job = enrichment.enqueue_cover_url(session, worker, book, url)
+    else:
+        raise Invalid("Send an image file or a link to one")
+    session.commit()
+    worker.wake()
+    return _with_job(session, book_id, job.id if job else None)
+
+
+@router.get("/books/{book_id}/files/cover")
+def get_cover(
+    book_id: int, session: SessionDep, storage: StorageDep, v: str | None = None
+) -> Response:
+    book = service.get(session, book_id)
+    asset = book.asset
+    path = storage.asset_dir(asset.original_sha256) / covers.COVER_NAME
+    if not asset.cover_path or not path.exists():
+        raise NotFound("This book has no cover yet")
+    # Versioned URLs (``?v=<cover_version>``) never change content: cache them for a year.
+    immutable = v is not None and v == asset.cover_version
+    cache = "public, max-age=31536000, immutable" if immutable else "no-cache"
+    return FileResponse(
+        path,
+        media_type="image/webp",
+        headers={"Cache-Control": cache, "ETag": f'"{asset.cover_version or ""}"'},
+    )

@@ -13,7 +13,6 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.config import SUPPORTED_FORMATS
-from app.core.text import title_from_filename
 from app.models import Book, BookAsset, Library, SendLog, utcnow
 from app.schemas import (
     AssetOut,
@@ -24,15 +23,18 @@ from app.schemas import (
     BulkRequest,
     BulkResponse,
     BulkSkip,
+    EnrichRequest,
     FolderOut,
     LibraryRef,
     SortField,
     UploadResult,
 )
-from app.services import conversion, search
+from app.services import conversion, enrichment, search
 from app.services import folders as folder_service
 from app.services import jobs as job_service
 from app.services.errors import Conflict, Invalid, NotFound, NotImplementedYet
+from app.services.metadata.fields import dump_sources, mark_user, read_sources
+from app.services.metadata.filename import parse_filename
 from app.services.storage import StagedFile, Storage, TooLarge
 from app.services.worker import Worker
 
@@ -45,9 +47,11 @@ _COPY_FIELDS = (
     "language",
     "isbn",
     "published_year",
+    "publisher",
     "description",
     "notes",
     "conversion_status",
+    "metadata_sources",
 )
 
 
@@ -79,6 +83,8 @@ def to_out(book: Book, last_sent_at=None) -> BookOut:  # type: ignore[no-untyped
         conversion_status=book.conversion_status,
         format=book.asset.original_format,
         has_cover=book.asset.cover_path is not None,
+        cover_color=book.asset.cover_color,
+        cover_version=book.asset.cover_version,
         created_at=book.created_at,
         updated_at=book.updated_at,
         last_sent_at=last_sent_at,
@@ -109,7 +115,10 @@ def detail(session: Session, book_id: int) -> BookDetail:
     return BookDetail(
         **base.model_dump(),
         description=book.description,
+        publisher=book.publisher,
         notes=book.notes,
+        metadata_sources=read_sources(book.metadata_sources),
+        enriched_at=book.enriched_at,
         asset=AssetOut.model_validate(book.asset).model_copy(
             update={"has_cover": book.asset.cover_path is not None}
         ),
@@ -225,10 +234,12 @@ def ingest(
     folder_id: int | None,
     max_bytes: int,
     worker: Worker | None = None,
+    enrich: EnrichRequest | None = None,
 ) -> UploadResult:
     """Store one uploaded file and create its ``books`` row (dedupe by SHA-256).
 
-    With ``worker``, a new asset's conversion is queued in the same transaction.
+    With ``worker``, a new asset's conversion (and, with ``enrich``, the book's metadata lookup)
+    is queued in the same transaction.
     """
     filename = filename.replace("\\", "/").rsplit("/", 1)[-1] or "untitled"
     fmt = _format_of(filename)
@@ -244,13 +255,13 @@ def ingest(
 
     try:
         return _ingest_staged(
-            session, storage, library_id, filename, fmt, staged, folder_id, worker
+            session, storage, library_id, filename, fmt, staged, folder_id, worker, enrich
         )
     except IntegrityError:
         # A concurrent upload of the same file won the race; retry against its rows.
         session.rollback()
         return _ingest_staged(
-            session, storage, library_id, filename, fmt, staged, folder_id, worker
+            session, storage, library_id, filename, fmt, staged, folder_id, worker, enrich
         )
 
 
@@ -263,6 +274,7 @@ def _ingest_staged(
     staged: StagedFile,
     folder_id: int | None,
     worker: Worker | None,
+    enrich: EnrichRequest | None = None,
 ) -> UploadResult:
     new_asset = False
     asset = session.scalar(select(BookAsset).where(BookAsset.original_sha256 == staged.sha256))
@@ -291,11 +303,23 @@ def _ingest_staged(
         session.flush()
         new_asset = True
 
+    guess = parse_filename(filename)
+    sources = {"title": "filename"}
+    for name in ("author", "series", "series_index"):
+        if getattr(guess, name) is not None:
+            sources[name] = "filename"
+    if guess.year:
+        sources["published_year"] = "filename"
     book = Book(
         library_id=library_id,
         asset_id=asset.id,
         folder_id=folder_id,
-        title=title_from_filename(filename),
+        title=guess.title,
+        author=guess.author,
+        series=guess.series,
+        series_index=guess.series_index,
+        published_year=guess.year,
+        metadata_sources=dump_sources(sources),
         conversion_status=conversion.asset_status(session, asset),
     )
     session.add(book)
@@ -303,6 +327,9 @@ def _ingest_staged(
     if new_asset and worker is not None:
         conversion.enqueue(session, worker, asset, book_id=book.id)
         session.refresh(book)
+    if enrich is not None and worker is not None:
+        # Queued after the conversion, so it can read (and write back into) the new EPUB.
+        enrichment.enqueue_enrich(session, worker, book, enrich)
     search.index_books(session, [book.id])
     session.commit()
     return UploadResult(filename=filename, status="added", book=to_out(book))
@@ -311,22 +338,31 @@ def _ingest_staged(
 # --- Edit / copy / delete ------------------------------------------------------------------
 
 
-def update_book(session: Session, book_id: int, data: BookUpdate) -> Book:
+def update_book(
+    session: Session, book_id: int, data: BookUpdate, worker: Worker | None = None
+) -> Book:
+    """Edit a book. Edited metadata is marked as the operator's, and the EPUB follows it."""
     book = get(session, book_id)
     fields = data.model_dump(exclude_unset=True)
     if "folder_id" in fields:
         folder_service.get_in_library(session, book.library_id, fields["folder_id"])
     if "title" in fields and not (fields["title"] or "").strip():
         raise Invalid("Title must not be blank")
+    changed: list[str] = []
     for key, value in fields.items():
         if isinstance(value, str):
             value = value.strip() or None
             if key == "title" and value is None:
                 continue
+        if getattr(book, key) != value:
+            changed.append(key)
         setattr(book, key, value)
+    mark_user(book, [k for k in changed if k in enrichment.EPUB_FIELDS])
     book.updated_at = utcnow()
     session.flush()
     search.index_books(session, [book.id])
+    if worker is not None and any(k in enrichment.EPUB_FIELDS for k in changed):
+        enrichment.enqueue_writeback(session, worker, book)
     session.commit()
     return book
 
@@ -421,6 +457,20 @@ def bulk(
                     with session.begin_nested():
                         conversion.enqueue(session, worker, b.asset, book_id=b.id)
                 except (Conflict, Invalid) as exc:
+                    resp.skipped.append(BulkSkip(book_id=b.id, reason=exc.message))
+                    continue
+                resp.affected.append(b.id)
+            session.commit()
+        case BulkAction.enrich:
+            if worker is None:
+                raise NotImplementedYet("No background worker")
+            for b in books:
+                try:
+                    with session.begin_nested():
+                        enrichment.enqueue_enrich(
+                            session, worker, b, EnrichRequest(auto_apply=True)
+                        )
+                except Conflict as exc:
                     resp.skipped.append(BulkSkip(book_id=b.id, reason=exc.message))
                     continue
                 resp.affected.append(b.id)

@@ -13,9 +13,11 @@ from app.core.config import Settings, get_settings
 from app.core.crypto import SecretBox, load_or_create_key
 from app.core.db import Database
 from app.core.migrate import upgrade_to_head
+from app.services import enrichment
 from app.services.conversion import JOB_TYPE, ConvertHandler
 from app.services.converter.llm import default_factory
 from app.services.errors import ServiceError
+from app.services.metadata.http import PoliteClient
 from app.services.storage import Storage
 from app.services.worker import Worker
 
@@ -32,6 +34,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             yield
         finally:
             app.state.worker.stop()
+            app.state.metadata_http.close()
             app.state.db.engine.dispose()
 
     settings.data_dir.mkdir(parents=True, exist_ok=True)
@@ -53,6 +56,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         db, storage, settings, box, default_factory(settings.ai_request_timeout_seconds)
     )
     worker.register(JOB_TYPE, app.state.convert_handler)
+    app.state.metadata_http = PoliteClient(db, timeout=settings.metadata_timeout_seconds)
+    app.state.enrich_handler = enrich = enrichment.EnrichHandler(
+        db,
+        storage,
+        settings,
+        box,
+        default_factory(settings.ai_request_timeout_seconds),
+        app.state.metadata_http,
+    )
+    for job_type in enrichment.JOB_TYPES:
+        worker.register(job_type, enrich)
+    # Conversions embed the book's current metadata and cover into the new EPUB.
+    app.state.convert_handler.embed_metadata = enrich.embed_into
 
     @app.exception_handler(ServiceError)
     async def _service_error(_request: Request, exc: ServiceError) -> JSONResponse:

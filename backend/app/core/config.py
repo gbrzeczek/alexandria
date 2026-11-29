@@ -34,6 +34,10 @@ class Settings(BaseSettings):
     agentic_run_timeout_seconds: int = 300
     agentic_default_time_limit_minutes: int = 20
 
+    # Metadata enrichment (SPEC §3.4). ENRICH_ON_UPLOAD queues an ``enrich`` job per new book.
+    enrich_on_upload: bool = True
+    metadata_timeout_seconds: float = 8.0
+
     @property
     def files_dir(self) -> Path:
         return self.data_dir / "files"

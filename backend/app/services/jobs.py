@@ -151,7 +151,8 @@ def list_jobs(
 def detail(session: Session, job_id: int) -> JobDetail:
     job = get(session, job_id)
     (out,) = _serialize(session, [job])
-    return JobDetail(**out.model_dump(), log_text=job.log_text)
+    result = json.loads(job.result_json) if job.result_json else None
+    return JobDetail(**out.model_dump(), log_text=job.log_text, result=result)
 
 
 def retry(session: Session, worker: Worker, job_id: int) -> Job:
