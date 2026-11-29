@@ -21,7 +21,7 @@ Alexandria is a self-hosted, single-operator, multi-library ebook manager (FastA
 5. **Sandboxed agentic PDF conversion:** Agentic rescue scripts must run in a subprocess with an isolated temporary working directory, strict wall-clock timeout, bounded iteration/token budget, and no writes outside the temp directory.
 6. **Provider-agnostic BYOK AI:** Use standard OpenAI-compatible client configuration (`base_url`, `api_key`, `model`) so prepaid providers (DeepSeek, OpenRouter, Gemini, OpenAI, etc.) work without provider lock-in. Keep Text and Vision model configs separable.
 7. **Secrets handling:** Never hardcode, log, or return raw secrets (SMTP passwords, AI API keys). Encrypt secrets at rest in SQLite `settings` and mask them in API responses.
-8. **External metadata politeness:** Cache external lookups (Biblioteka Narodowa, Lubimyczytać, Google Books, Open Library) and respect rate limits and timeouts so enrichment failures degrade gracefully.
+8. **External metadata politeness:** Cache external lookups (Biblioteka Narodowa, Google Books, Open Library) and respect rate limits and timeouts so enrichment failures degrade gracefully.
 
 ## Coding Conventions
 

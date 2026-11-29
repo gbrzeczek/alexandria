@@ -138,11 +138,6 @@ const PROVIDERS: { name: ProviderName; label: string; tip: string }[] = [
     label: 'Open Library',
     tip: 'The Internet Archive’s open catalogue: English and older books, covers.',
   },
-  {
-    name: 'lubimyczytac',
-    label: 'Lubimyczytać',
-    tip: 'Polish covers, descriptions and series. Off by default: its terms of service forbid automated downloading of its pages. Turn it on only if you accept that; Alexandria then reads at most a few pages per book, slowly, and keeps them for 30 days.',
-  },
 ]
 
 const metaState = ref<'idle' | 'saved' | 'error'>('idle')
@@ -322,9 +317,6 @@ async function setMetadata(patch: NonNullable<SettingsPatch['metadata']>) {
                 @change="setMetadata({ providers: { [p.name]: ($event.target as HTMLInputElement).checked } })"
               />
               <label :for="`provider-${p.name}`" class="flex-1 cursor-pointer text-[14px]">{{ p.label }}</label>
-              <span v-if="p.name === 'lubimyczytac' && !settings.data.metadata.providers[p.name]" class="text-[12px] text-ink-muted">
-                Off by default
-              </span>
               <InfoTip :label="`About ${p.label}`" :text="p.tip" />
             </div>
           </fieldset>

@@ -11,7 +11,6 @@ from fastapi.testclient import TestClient
 
 from app.services.metadata.http import FetchError, PoliteClient, ProviderUnavailable
 from app.services.metadata.providers import PROVIDERS, Query
-from app.services.metadata.providers import lubimyczytac as lc
 from app.services.metadata.scoring import confident, rank_candidates
 from tests.conftest import use_transport
 
@@ -119,19 +118,6 @@ OPEN_LIBRARY = {
     ],
 }
 
-LC_SEARCH = """<html><body>
-<a href="/ksiazka/4801/lalka">Lalka</a><a href="/ksiazka/4801/lalka">Lalka</a>
-<a href="https://lubimyczytac.pl/ksiazka/99/lalka-tom-2?x=1">Lalka t. 2</a>
-<a href="/autor/1/boleslaw-prus">Prus</a></body></html>"""
-
-LC_BOOK = """<html><head>
-<meta property="og:image" content="https://s.lubimyczytac.pl/upload/books/4801/lalka-352x500.jpg"/>
-<script type="application/ld+json">{"@context":"https://schema.org","@type":"Book","name":"Lalka",
-"author":[{"@type":"Person","name":"Bolesław Prus"}],"isbn":"9788373271890","inLanguage":"polski",
-"datePublished":"2016-03-01","publisher":{"@type":"Organization","name":"Greg"},
-"description":"Najwybitniejsza powieść realizmu."}</script></head>
-<body><a href="/cykl/123/lektury">Cykl: Lektury z opracowaniem (tom 7)</a></body></html>"""
-
 
 def test_bn_parses_marc() -> None:
     from app.services.metadata.providers.bn import parse
@@ -165,27 +151,6 @@ def test_google_and_open_library_parse() -> None:
     assert o.meta.language == "pl" and o.meta.isbn == "9788306024326"
     assert o.cover_url == "https://covers.openlibrary.org/b/id/912117-L.jpg"
     assert o.meta.publisher is None  # several publishers: not this edition's
-
-
-def test_lubimyczytac_parses_json_ld() -> None:
-    assert lc.parse_search(LC_SEARCH) == [
-        "https://lubimyczytac.pl/ksiazka/4801/lalka",
-        "https://lubimyczytac.pl/ksiazka/99/lalka-tom-2",
-    ]
-    c = lc.parse_book(LC_BOOK, "https://lubimyczytac.pl/ksiazka/4801/lalka")
-    assert c is not None
-    assert (c.provider_id, c.meta.title, c.meta.author, c.meta.publisher) == (
-        "4801",
-        "Lalka",
-        "Bolesław Prus",
-        "Greg",
-    )
-    assert (c.meta.series, c.meta.series_index, c.meta.language) == (
-        "Lektury z opracowaniem",
-        7.0,
-        "pl",
-    )
-    assert c.cover_url and c.cover_url.endswith("lalka-352x500.jpg")
 
 
 def test_ranking_prefers_isbn_and_language() -> None:
