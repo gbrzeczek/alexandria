@@ -23,7 +23,8 @@ Target runtime: single Docker container on modest home-server hardware (e.g., In
 - **Conversion & Media Tooling:**
   - Calibre CLI (`ebook-convert`) for `.mobi`, `.azw3`, `.fb2`, `.docx`, `.rtf`, `.txt`.
   - Python packages: `pymupdf` (`fitz`), `pdfplumber`, `ebooklib`, `lxml`, `beautifulsoup4`, `Pillow`, `httpx`, `openai` (OpenAI-compatible client).
-- **Packaging:** Multi-stage `Dockerfile` (Node stage builds Vue SPA → Python + Calibre CLI runtime serves API, static SPA, and in-process background job worker) + `docker-compose.yml`.
+- **Packaging:** Multi-stage `Dockerfile` (Node stage builds Vue SPA → Python + Calibre CLI runtime serves API, static SPA, and in-process background job worker) + `docker-compose.yml`. Calibre comes from Debian's signed `calibre` package (`--no-install-recommends`, run headless with `QT_QPA_PLATFORM=offscreen`); it is most of the image's size because it hard-depends on Qt/WebEngine.
+- **Runtime configuration (env, `ALEXANDRIA_*`):** `DATA_DIR`, `SECRET_KEY`, `WORKER_CONCURRENCY` (default 1; 0 disables the worker threads), `JOB_MAX_ATTEMPTS` (default 3), `CALIBRE_BIN`, `CALIBRE_TIMEOUT_SECONDS` (900), `AI_REQUEST_TIMEOUT_SECONDS` (180), `AI_MAX_TOKENS_PER_JOB` (2,000,000), `AI_TEXT_CHUNK_CHARS` (12,000), `AI_VISION_BATCH_PAGES` (4), `AGENTIC_MAX_ITERATIONS` (6), `AGENTIC_RUN_TIMEOUT_SECONDS` (300), `AGENTIC_DEFAULT_TIME_LIMIT_MINUTES` (20).
 - **Persistence:** Single mounted volume `/data`:
   - `/data/alexandria.db` — SQLite database
   - `/data/files/<sha256>/` — content-addressed assets (`original.<ext>`, `book.epub`, `cover.webp`)
@@ -52,7 +53,9 @@ Target runtime: single Docker container on modest home-server hardware (e.g., In
 - **Immutability of originals:** `original.<ext>` is never modified or deleted by conversions or metadata write-backs, allowing re-conversion at any time.
 
 ### 3.3 Auto-Conversion Pipeline
-- Runs asynchronously via a persistent SQLite-backed job queue (`jobs` table) with bounded worker concurrency (default: 1 worker, configurable via env var).
+- Runs asynchronously via a persistent SQLite-backed job queue (`jobs` table) with bounded worker concurrency (default: 1 worker, `ALEXANDRIA_WORKER_CONCURRENCY`). Request handlers only enqueue; uploading a new file enqueues its conversion (mode `auto`), and a file already converted for another library is reused without a second job.
+- **Job lifecycle:** `queued` → `running` → `succeeded` | `failed` | `cancelled`. Jobs record `progress` (0–1), a one-line `progress_message` and a timestamped `log_text`. Cancelling a queued job removes it; cancelling a running job sets `cancel_requested`, which the worker notices within a second (child processes are killed). Retry re-queues a failed or cancelled job at the back of the queue. On startup, jobs a crashed process left `running` are re-queued, or failed after `JOB_MAX_ATTEMPTS`; on graceful shutdown, running jobs go back to the queue. Only one active `convert` job per asset.
+- **Conversion status:** `books.conversion_status` mirrors the asset for every library holding it: `pending` → `queued` → `converting` → `ready` | `failed`. A failed or cancelled *re*conversion leaves an existing `book.epub` in place and the status `ready`. The new EPUB is built in a job work directory under `<data>/tmp/` and moved into place atomically, and empty `books.language` is filled from the detected language.
 - Format routing:
   1. **`.epub`**: Validate structure and run the EPUB UTF-8/Kindle sanitizer.
   2. **`.mobi`, `.azw3`, `.fb2`, `.docx`, `.rtf`, `.txt`**: Convert via Calibre `ebook-convert`, then run the EPUB sanitizer.
@@ -64,10 +67,16 @@ Target runtime: single Docker container on modest home-server hardware (e.g., In
        - Inspect PDF with `pymupdf` to classify as text-based vs. scanned/image-based (per-page or document-level).
        - *Text PDFs:* Extract text blocks, TOC, and embedded images → chunk and send to Text model to strip running headers/footers, repair broken lines and Polish/English hyphenation, and mark chapter headings → pack into EPUB with `ebooklib`.
        - *Scanned PDFs:* Render pages as images → send in batches to Vision model to transcribe into clean semantic Markdown/XHTML preserving diacritics and structure → pack into EPUB.
+       - A page is "scanned" when it has under 60 characters of text and at least one image. Without a text model, a configured vision model reads every page. Page 1 is rendered as the EPUB cover. Embedded images inside text PDFs are not carried over yet.
+       - Each job has a token cap (`AI_MAX_TOKENS_PER_JOB`); a reconvert may override the model name (applies to the Text model).
+       - With no AI profile configured, PDF conversion fails with a message pointing to Settings.
      - **Mode B — Agentic Rescue (manual trigger):**
        - For complex PDFs where Mode A produces poor output.
        - LLM inspects sample pages/layout diagnostics, generates a tailored Python extraction script, executes it inside a constrained subprocess (isolated temp working dir, hard timeout, strict iteration/token cap, preinstalled `pymupdf`, `pdfplumber`, `beautifulsoup4`, `ebooklib`, `Pillow`), inspects validation results, and produces `book.epub`.
-- UI displays real-time job progress/logs and allows re-triggering conversion from `original.<ext>` with a selected mode/model.
+       - Sandbox: a fresh work directory per run holding a read-only copy of the PDF; `python -I` with a scrubbed environment (no secrets; HOME/TMPDIR inside the work dir); CPU, file-size and open-file limits; process group killed on timeout or cancel; an audit hook refuses writes/renames/deletes outside the work directory, network access, subprocesses and `ctypes` (PyMuPDF's C-level save methods are path-checked too). This is defence in depth, not a hardened jail; the container's unprivileged user and read-only originals remain the outer boundary.
+       - Each run's `output.epub` is sanitized and scored by how much of the PDF's own text it contains (accepted at 85–130%); the score and errors go back to the model. Requires a text layer (otherwise use Mode A with a vision model). Limits: `AGENTIC_MAX_ITERATIONS`, a per-run timeout, and a wall-clock limit chosen per run (10/20/40 minutes).
+- **Sanitizer details:** decodes every XHTML/CSS/OPF/NCX whatever its real encoding (BOM, declaration, else UTF-8, else the best of Windows-1250 / ISO-8859-2 / Windows-1252 by Polish-letter scoring), repairs UTF-8 that was mis-decoded once ("Å‚" → "ł"), rebuilds malformed HTML as XHTML, fixes HTML media types, drops manifest/spine entries whose files are missing, fills a missing title/identifier/language, regenerates a missing or unreadable NCX (EPUB 2) or nav document (EPUB 3), writes `mimetype` first and stored, and rejects DRM-protected EPUBs (font obfuscation is fine). TXT files are passed to Calibre with an explicit `--input-encoding` detected the same way.
+- UI displays real-time job progress/logs (Jobs view: Running with live log, Queued, Needs attention, Finished today / Earlier; a running count in the sidebar) and allows re-triggering conversion from `original.<ext>` with a selected mode/model ("Reconvert…" on the book page). Covers whose book has no usable EPUB carry a small marker (pending/queued, pulsing while converting, red when failed) and a status line in the hover overlay.
 
 ### 3.4 Metadata Cleanup & Cover Art Enrichment
 - Supported languages: primarily **Polish** and **English** (UTF-8 throughout, diacritic-aware search and sorting).
@@ -92,7 +101,7 @@ Target runtime: single Docker container on modest home-server hardware (e.g., In
   - Selected covers return to full color with an oxblood ring and a check badge; once anything is selected, the other covers show empty check circles. When grouped by date, each section header offers "Select" for that section.
   - Cmd/Ctrl+click toggles one book, Shift+click selects a range, Cmd/Ctrl+A selects all visible books, Esc clears.
   - Shift+Cmd/Ctrl+drag adds to the existing selection instead of replacing it.
-  - While a selection exists, a floating action bar offers: Send to Kindle, Move to folder, Copy to library, Favorite, Delete. Bulk actions are enqueued as jobs where they touch the worker (send, convert).
+  - While a selection exists, a floating action bar offers: Send to Kindle, Move to folder, Copy to library, Favorite, Delete. Bulk actions are enqueued as jobs where they touch the worker (send, convert; the API supports `convert`, the bar does not offer it yet).
 - **Filtering:** By folder, favorites only, format, language, tag/series, conversion status, sent/unsent. Filters live behind a filter control, not as top-level chips.
 - **Search:** SQLite FTS5 index over `title`, `author`, `series`, `isbn`, `original_filename`, and `notes`.
 
@@ -116,7 +125,7 @@ Target runtime: single Docker container on modest home-server hardware (e.g., In
 - **Delivery history:** Record every attempt in `send_logs` (`book_id`, `kindle_target_id`, `sent_at`, `file_size_bytes`, `status`, `error_message`). Display latest send badge per target on book cards/detail views and full history log.
 
 ### 3.8 Configuration, Secrets & Authentication
-- Settings stored in SQLite `settings` table; secrets (`smtp_password`, AI API keys) encrypted at rest via Fernet using `ALEXANDRIA_SECRET_KEY` (auto-generated into `/data/.secret_key` if not provided via env var). Secrets are always masked in API responses.
+- Settings stored in SQLite `settings` table; secrets (`smtp_password`, AI API keys) encrypted at rest via Fernet using `ALEXANDRIA_SECRET_KEY` (any string; a non-Fernet value is stretched with SHA-256; auto-generated into `/data/.secret_key` with mode 0600 if not provided via env var). Secrets are always masked in API responses (`sk-…4f2a`: a short prefix and the last four characters) and never logged; provider error messages are scrubbed of the key. Keys: `ai.text` / `ai.vision` hold `{base_url, model}`, the API key lives in its own secret row (`ai.text.api_key`, `ai.vision.api_key`). A key that no longer decrypts (rotated secret) is reported as unreadable, not returned.
 - **Opt-in single-operator auth (first-run setup):**
   - On first launch, a setup screen lets the operator either **enable password auth** (set a single password, stored hashed with `argon2`/`scrypt` in SQLite) or explicitly choose **no authentication** (for private Tailscale/LAN-only deployments). Can be changed later in Settings or overridden via `ALEXANDRIA_AUTH_MODE` (`password` | `none`).
   - When enabled: `POST /api/v1/auth/login` sets an `HttpOnly`, `SameSite=Lax` signed session cookie (30-day TTL) with IP rate-limiting on login attempts. All `/api/v1/*` routes except `/health`, `/auth/status`, `/auth/setup`, and `/auth/login` require a valid session.
@@ -164,11 +173,11 @@ Target runtime: single Docker container on modest home-server hardware (e.g., In
 | `libraries` | `id`, `name`, `slug` (UNIQUE), `default_kindle_target_id`, `inbox_path`, `created_at` | First-class workspace switcher |
 | `folders` | `id`, `library_id` (FK), `parent_id` (FK self, nullable), `name`, `created_at` | Unique `(library_id, parent_id, name)` |
 | `book_assets` | `id`, `original_sha256` (UNIQUE), `original_filename`, `original_format`, `original_size_bytes`, `epub_ready`, `epub_size_bytes`, `cover_path`, `created_at` | Content-addressed files on disk |
-| `books` | `id`, `library_id` (FK), `asset_id` (FK), `folder_id` (FK, nullable), `title`, `author`, `series`, `series_index`, `language`, `isbn`, `published_year`, `description`, `notes`, `is_favorite`, `conversion_status`, `created_at`, `updated_at` | Unique `(library_id, asset_id)` |
+| `books` | `id`, `library_id` (FK), `asset_id` (FK), `folder_id` (FK, nullable), `title`, `author`, `series`, `series_index`, `language`, `isbn`, `published_year`, `description`, `notes`, `is_favorite`, `conversion_status`, `created_at`, `updated_at` | Unique `(library_id, asset_id)`; `conversion_status` ∈ `pending`, `queued`, `converting`, `ready`, `failed` |
 | `books_fts` | Virtual FTS5 table (`rowid` = `books.id`) indexing `title`, `author`, `series`, `isbn`, `original_filename`, `notes` | Synced by the service layer; text is diacritic-folded in Python (e.g. `ł`→`l`) before indexing and querying |
 | `kindle_targets` | `id`, `name`, `email`, `created_at` | Reusable across libraries |
 | `send_logs` | `id`, `book_id` (FK), `kindle_target_id` (FK), `sent_at`, `file_size_bytes`, `status`, `error_message` | Tracks all Send-to-Kindle attempts |
-| `jobs` | `id`, `type`, `asset_id` (FK, nullable), `book_id` (FK, nullable), `payload_json`, `status`, `progress`, `log_text`, `error_message`, `created_at`, `started_at`, `finished_at` | SQLite-backed worker queue (`convert`, `enrich`, `send`, `compress`) |
+| `jobs` | `id`, `type`, `asset_id` (FK, nullable, SET NULL), `book_id` (FK, nullable, SET NULL), `payload_json`, `status`, `progress`, `progress_message`, `log_text`, `error_message`, `attempts`, `cancel_requested`, `created_at`, `started_at`, `finished_at` | SQLite-backed worker queue (`convert`, `enrich`, `send`, `compress`); statuses `queued`/`running`/`succeeded`/`failed`/`cancelled`; log capped at 256 KB (tail kept) |
 | `settings` | `key` (PK), `value_json`, `is_secret`, `updated_at` | SMTP, AI provider profiles, app prefs |
 
 ---
@@ -182,20 +191,20 @@ Target runtime: single Docker container on modest home-server hardware (e.g., In
   - `GET /libraries/{id}/books` (query: `folder_id`, `include_subfolders` (default true), `q`, `favorite`, `format` (repeatable), `language` (repeatable), `conversion_status`, `sent`, `sort`, `order`, `page`, `limit`)
   - `POST /libraries/{id}/books/upload` (multipart file upload + optional `folder_id`)
   - `GET /books/{id}`, `PATCH /books/{id}`, `DELETE /books/{id}`
-  - `POST /libraries/{id}/books/bulk` (`book_ids`, `action`: `move` | `copy` | `favorite` | `unfavorite` | `send` | `delete`, plus action params such as `folder_id`, `target_library_id`, `kindle_target_id`)
+  - `POST /libraries/{id}/books/bulk` (`book_ids`, `action`: `move` | `copy` | `favorite` | `unfavorite` | `send` | `convert` | `delete`, plus action params such as `folder_id`, `target_library_id`, `kindle_target_id`)
   - `POST /books/{id}/copy` (`target_library_id`, optional `target_folder_id`)
   - `PUT /books/{id}/cover` (file upload or image URL)
   - `GET /books/{id}/files/epub`, `GET /books/{id}/files/original`, `GET /books/{id}/files/cover`
 - **Conversion & Enrichment:**
-  - `POST /books/{id}/convert` (`mode`: `auto` | `calibre` | `ai_structured` | `ai_agentic`, optional model override)
+  - `POST /books/{id}/convert` (`mode`: `auto` | `calibre` | `ai_structured` | `ai_agentic`, optional `model` override, optional `time_limit_minutes` for agentic) → `202` with the queued job; `409` while a conversion of the same file is queued/running, `422` when the mode does not fit the format (Calibre: MOBI/AZW3/FB2/DOCX/RTF/TXT; AI: PDF)
   - `POST /books/{id}/enrich` (fetch candidates or auto-apply)
   - `POST /books/{id}/enrich/apply` (apply selected candidate + write back to EPUB)
 - **Kindle & Delivery:**
   - `GET /kindle-targets`, `POST /kindle-targets`, `PATCH /kindle-targets/{id}`, `DELETE /kindle-targets/{id}`
   - `POST /books/{id}/send` (`kindle_target_id`, optional `compress_if_needed`)
   - `GET /books/{id}/send-logs`
-- **Jobs:** `GET /jobs`, `GET /jobs/{id}`, `POST /jobs/{id}/retry`, `POST /jobs/{id}/cancel`
-- **Settings:** `GET /settings`, `PATCH /settings`, `POST /settings/test-smtp`, `POST /settings/test-ai`
+- **Jobs:** `GET /jobs` (query: `status` (repeatable), `book_id`, `limit`, `offset`; returns `items`, `total`, `active`; running first, then queued in queue order, then newest; each item carries `title`, `format`, `book_ids`), `GET /jobs/{id}` (adds `log_text`), `POST /jobs/{id}/retry`, `POST /jobs/{id}/cancel`
+- **Settings:** `GET /settings`, `PATCH /settings`, `POST /settings/test-smtp`, `POST /settings/test-ai`. Currently `{"ai": {"text": {...}, "vision": {...}}}`; each profile returns `base_url`, `model`, `api_key_set`, `api_key_hint`, `configured`. In `PATCH`, an omitted field is kept and `null`/`""` clears it.
 
 ---
 

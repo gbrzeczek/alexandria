@@ -8,7 +8,7 @@ Alexandria is a self-hosted, single-operator, multi-library ebook manager (FastA
 
 ## Tech Stack
 
-- **Backend (`backend/`):** Python 3.12+, FastAPI, Pydantic v2, SQLAlchemy 2.x, Alembic, SQLite (WAL + FTS5), `pymupdf`, `pdfplumber`, `ebooklib`, `lxml`, `beautifulsoup4`, `Pillow`, `httpx`, `openai`, Calibre CLI (`ebook-convert`).
+- **Backend (`backend/`):** Python 3.12+, FastAPI, Pydantic v2, SQLAlchemy 2.x, Alembic, SQLite (WAL + FTS5), `pymupdf` (pinned `<2`: 2.x hard-depends on onnxruntime/numpy we don't use; import it as `pymupdf`, not `fitz`), `pdfplumber`, `ebooklib`, `lxml`, `beautifulsoup4`, `Pillow`, `httpx`, `openai`, `cryptography` (Fernet), Calibre CLI (`ebook-convert`).
 - **Frontend (`frontend/`):** Vue 3 (`<script setup lang="ts">`), TypeScript (strict), Vite, Pinia, Vue Router, Tailwind CSS, `epubjs`.
 - **Container:** Multi-stage `Dockerfile` + `docker-compose.yml` mounting persistent `/data`.
 
@@ -31,6 +31,8 @@ Alexandria is a self-hosted, single-operator, multi-library ebook manager (FastA
 - Use Alembic migrations for all schema changes (never rely on `create_all` in production paths).
 - Run `ruff` (lint + format) and `pytest` after backend changes.
 - Write unit tests for parsers, EPUB sanitization (including Polish diacritics), deduplication, and job queue transitions; mock external HTTP, SMTP, and LLM calls in tests.
+- Background work: add a handler (`run`, `on_enqueue`, `finalize`) and register it on `app.state.worker` in `main.py`; enqueue with `services.jobs.enqueue` inside the request's transaction, commit, then `worker.wake()`. Handlers report through the job context (`log`, `progress`, `check()` between steps) and raise `JobError` for operator-facing failures.
+- Tests run with `worker_concurrency=0`; run queued jobs synchronously with `worker.drain()`. LLM access goes through `services/converter/llm.ChatClient`; tests swap `app.state.convert_handler.llm_factory` for `tests/fakes.FakeFactory`. Build EPUB fixtures with `tests/epubs.make_epub`.
 
 ### Frontend (`frontend/`)
 - Use Vue 3 Composition API with `<script setup lang="ts">` and strict TypeScript types.
@@ -55,7 +57,7 @@ cd backend && uv run python -m scripts.seed_demo --count 260
 # Frontend: typecheck, unit tests, production build
 cd frontend && npm run typecheck && npm test && npm run build
 
-# Frontend dev server on :5173 (proxies /api to :8000)
+# Frontend dev server on :5173 (proxies /api to :8000; ALEXANDRIA_API_URL overrides the target)
 cd frontend && npm run dev
 
 # Docker
