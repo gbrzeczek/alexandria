@@ -1,12 +1,21 @@
 services:
   alexandria:
+    image: ghcr.io/gbrzeczek/alexandria:latest
     build: .
-    image: alexandria:latest
     container_name: alexandria
     restart: unless-stopped
     ports:
+      # Bind to 127.0.0.1:8000:8000 when placing behind Tailscale Serve or Caddy on the host.
       - "8000:8000"
     environment:
       ALEXANDRIA_DATA_DIR: /data
+      # Optional: force "password" or "none" instead of first-run setup in the UI.
+      # ALEXANDRIA_AUTH_MODE: none
     volumes:
       - ./data:/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health', timeout=4)"]
+      interval: 30s
+      timeout: 5s
+      start_period: 15s
+      retries: 3
