@@ -24,7 +24,7 @@ Target runtime: single Docker container on modest home-server hardware (e.g., In
   - Calibre CLI (`ebook-convert`) for `.mobi`, `.azw3`, `.fb2`, `.docx`, `.rtf`, `.txt`.
   - Python packages: `pymupdf` (`fitz`), `pdfplumber`, `ebooklib`, `lxml`, `beautifulsoup4`, `Pillow`, `httpx`, `openai` (OpenAI-compatible client).
 - **Packaging:** Multi-stage `Dockerfile` (Node stage builds Vue SPA → Python + Calibre CLI runtime serves API, static SPA, and in-process background job worker) + `docker-compose.yml`. Calibre is the official self-contained build, pinned by version and SHA-256 per architecture (amd64/arm64) in the `Dockerfile` and run headless with `QT_QPA_PLATFORM=offscreen`; upgrading means bumping the version and both digests. It bundles its own Qt, so it is still most of the image's size (≈2.2 GB total).
-- **Runtime configuration (env, `ALEXANDRIA_*`):** `DATA_DIR`, `SECRET_KEY`, `WORKER_CONCURRENCY` (default 1; 0 disables the worker threads), `JOB_MAX_ATTEMPTS` (default 3), `CALIBRE_BIN`, `CALIBRE_TIMEOUT_SECONDS` (900), `AI_REQUEST_TIMEOUT_SECONDS` (180), `AI_MAX_TOKENS_PER_JOB` (2,000,000), `AI_TEXT_CHUNK_CHARS` (12,000), `AI_VISION_BATCH_PAGES` (4), `AGENTIC_MAX_ITERATIONS` (6), `AGENTIC_RUN_TIMEOUT_SECONDS` (300), `AGENTIC_DEFAULT_TIME_LIMIT_MINUTES` (20).
+- **Runtime configuration (env, `ALEXANDRIA_*`):** `DATA_DIR`, `SECRET_KEY`, `WORKER_CONCURRENCY` (default 1; 0 disables the worker threads), `JOB_MAX_ATTEMPTS` (default 3), `CALIBRE_BIN`, `CALIBRE_TIMEOUT_SECONDS` (900), `AI_REQUEST_TIMEOUT_SECONDS` (180), `AI_MAX_TOKENS_PER_JOB` (2,000,000), `AI_TEXT_CHUNK_CHARS` (12,000), `AI_VISION_BATCH_PAGES` (4), `AGENTIC_MAX_ITERATIONS` (6), `AGENTIC_RUN_TIMEOUT_SECONDS` (300), `AGENTIC_DEFAULT_TIME_LIMIT_MINUTES` (20), `ENRICH_ON_UPLOAD` (true; queue an `enrich` job per uploaded book), `METADATA_TIMEOUT_SECONDS` (8).
 - **Persistence:** Single mounted volume `/data`:
   - `/data/alexandria.db` — SQLite database
   - `/data/files/<sha256>/` — content-addressed assets (`original.<ext>`, `book.epub`, `cover.webp`)
@@ -80,15 +80,17 @@ Target runtime: single Docker container on modest home-server hardware (e.g., In
 
 ### 3.4 Metadata Cleanup & Cover Art Enrichment
 - Supported languages: primarily **Polish** and **English** (UTF-8 throughout, diacritic-aware search and sorting).
-- Automatic pipeline on ingest (and re-runnable manually):
-  1. **Embedded extraction:** Read title, author, language, ISBN, description, and cover from EPUB OPF / MOBI EXTH / PDF metadata.
-  2. **Cleanup & inference:** Clean noisy filenames (brackets, release tags, underscores, format suffixes) using heuristics and, if configured, a fast Text model pass over filename + opening pages.
-  3. **External lookup (pluggable, cached, rate-limited):**
-     - **Biblioteka Narodowa API** (`data.bn.org.pl`) — authoritative Polish bibliographic records.
-     - **Lubimyczytać** — Polish covers, descriptions, series metadata.
-     - **Google Books & Open Library** — English & ISBN fallback + covers.
-  4. **Cover handling:** Save normalized cover image (`cover.webp`) alongside asset; support manual cover upload or URL import.
-- **EPUB write-back:** Embed updated title, author, language, description, and cover into `book.epub` metadata so Kindle and external readers display clean information.
+- **Pipeline** (the `enrich` job; queued on upload after the conversion, re-runnable with "Find metadata", in bulk from the selection bar):
+  1. **Filename cleanup** (at upload, instantly): release tags (`[retail]`, `(ebook PL)`, `v1.0`, shop and site names), brackets, underscores/dots as spaces, format suffixes (`.epub.zip`), `Author - Title`, `Surname, Name - Title`, `Title by Author`, `Series 03 - Title` and `(Series, tom 3)` markers, SHOUTING or all-lowercase names; a short first-name list turns "Sapkowski Andrzej" around.
+  2. **Embedded extraction:** title, author(s), language, ISBN, description, publisher, year, series and cover from EPUB OPF (EPUB 2 and 3, Calibre series metas, `belongs-to-collection`, cover via `meta name="cover"`, `cover-image`, the guide or a file name), MOBI/AZW3 EXTH (100/101/103/104/106/201/503/524, PalmDOC text sample), FB2 `<description>` and PDF info (junk such as "Microsoft Word - …" or "Administrator" is dropped; ISBN from the first pages; page 1 rendered as a fallback cover). For converted formats the new `book.epub` is read too. A broken file yields nothing, never a failed job.
+  3. **Text-model clean-up** (optional; a Text AI profile and the `ai_cleanup` setting): only when the file has no usable title or author; the model sees the filename, the embedded fields and ~4,000 characters of the opening pages and answers with JSON. Capped at 20,000 tokens per book.
+  4. **External lookup** (pluggable, `services/metadata/providers/`): **Biblioteka Narodowa** (`data.bn.org.pl` JSON API, MARC 100/700/245/260/264/020/490/520, CC0, no covers), **Google Books** (volumes API without a key; often rate-limited from shared IPs, which only means fewer candidates), **Open Library** (`search.json`, covers from `covers.openlibrary.org`) and **Lubimyczytać** (Polish covers, descriptions, cycles; read from schema.org JSON-LD and Open Graph tags). Lubimyczytać has no API and its terms (`/informacje-prawne`, §2 ust. 6) forbid automated downloading and bots, although robots.txt allows the pages: it is **off by default** and the operator must opt in under Settings › Metadata. It reads one search page and at most two book pages per lookup, three seconds apart. ISBN first, then title + author surname.
+  5. **Ranking:** title similarity (diacritic-folded, prefix-aware) 62% + author surname match 38%; an ISBN match scores ≥ 0.97; a different language costs 15%. Ties prefer records with a cover, description, ISBN and publisher; identical-looking reprints from one catalogue are collapsed; at most 3 per catalogue. A match is **confident** at ≥ 0.9.
+- **Field sources and auto-apply:** every `books` row records where each field came from (`metadata_sources`): `filename` < `ai` < `provider:<name>` < `embedded` < `applied:<name>` (picked by the operator in "Find metadata") < `user` (typed). Automatic steps fill empty fields and replace only lower-ranked sources, so an operator's edit is never overwritten. Uploads and bulk "Find metadata" auto-apply a confident match; without an ISBN match only edition-independent fields (title, author, language, description) and the cover are applied, never ISBN, publisher, year or series. "Find metadata" on one book only lists candidates (stored in the job's `result`) and the operator picks fields; picks are applied in the request (a DB write), the cover download and EPUB write-back run as jobs.
+- **Politeness and caching** (AGENTS.md invariant 8): one HTTP client per process with an identifying User-Agent, per-provider spacing (1 s; Lubimyczytać 3 s) shared by all jobs, timeouts (`METADATA_TIMEOUT_SECONDS`, default 8), responses (200 and 404) cached in `metadata_cache` for 30 days (404: 2 days), expired rows purged when a lookup starts. Timeouts, 429, 401/403 and 5xx are not cached and only skip that provider; the job log and `result.providers` say which.
+- **Cover handling:** one normalized `cover.webp` per asset: EXIF-rotated, transparency flattened onto parchment, at most 800×1200 px, WebP q84, with its dominant colour (`cover_color`, shown while it loads) and a 12-character content hash (`cover_version`). Sources rank `generated` (rendered PDF page) < `embedded` < `provider` < `applied:<name>` / `upload` / `url`; automatic steps never replace a cover the operator chose. Manual: upload (normalized in the request, ≤ 15 MB) or image URL (downloaded by a `cover` job: http(s) only, image content types, ≤ 15 MB, redirects followed by hand, loopback/private/link-local addresses refused). `GET /books/{id}/files/cover?v=<cover_version>` is served `immutable` for a year; without the matching `v`, `no-cache` with an ETag.
+- **EPUB write-back:** title, author(s) (with `file-as`, replacing only `aut` creators), language, description, publisher, year, ISBN (added as an identifier, the package's unique identifier untouched), series (Calibre metas, plus `belongs-to-collection` in EPUB 3) and cover go into `book.epub`'s OPF, then the result goes through the sanitizer and replaces `book.epub` atomically under a per-asset lock. An existing cover image is replaced in place (same file and format, so cover pages keep working); otherwise `alexandria-cover.jpg` is added with `<meta name="cover">` (Kindle) and, in EPUB 3, `cover-image`. Triggers: enrich/apply/cover jobs that changed something, and a `writeback` job queued by `PATCH /books/{id}` when an EPUB-visible field changed (one queued per asset at a time). Conversions embed the book's current metadata and cover into the new EPUB before installing it. `original.<ext>` is never touched.
+- **Shared files (open question):** `book.epub` and `cover.webp` belong to the asset, metadata to each library's `books` row. Today the EPUB carries the metadata of the book that was written back **last** ("last writer wins"); covers are shared by every library holding the file. Proposed for Milestone 4: the send job writes the sending book's metadata into a temporary copy, so each library's Kindle gets its own metadata, and `book.epub` stays a convenience copy. Per-library covers would need a `books.cover_path`; not planned unless asked.
 
 ### 3.5 Organization, Search & Sorting
 - **Folders:** Nested virtual folder tree per library (`parent_id` self-reference); drag-and-drop or action menu to move books/folders.
@@ -101,7 +103,7 @@ Target runtime: single Docker container on modest home-server hardware (e.g., In
   - Selected covers return to full color with an oxblood ring and a check badge; once anything is selected, the other covers show empty check circles. When grouped by date, each section header offers "Select" for that section.
   - Cmd/Ctrl+click toggles one book, Shift+click selects a range, Cmd/Ctrl+A selects all visible books, Esc clears.
   - Shift+Cmd/Ctrl+drag adds to the existing selection instead of replacing it.
-  - While a selection exists, a floating action bar offers: Send to Kindle, Move to folder, Copy to library, Favorite, Delete. Bulk actions are enqueued as jobs where they touch the worker (send, convert; the API supports `convert`, the bar does not offer it yet).
+  - While a selection exists, a floating action bar offers: Send to Kindle, Move to folder, Copy to library, Favorite, Find metadata, Delete. Bulk actions are enqueued as jobs where they touch the worker (send, convert, enrich; the API supports `convert`, the bar does not offer it yet). Bulk "Find metadata" auto-applies confident matches only.
 - **Filtering:** By folder, favorites only, format, language, tag/series, conversion status, sent/unsent. Filters live behind a filter control, not as top-level chips.
 - **Search:** SQLite FTS5 index over `title`, `author`, `series`, `isbn`, `original_filename`, and `notes`.
 
@@ -172,12 +174,13 @@ Target runtime: single Docker container on modest home-server hardware (e.g., In
 |---|---|---|
 | `libraries` | `id`, `name`, `slug` (UNIQUE), `default_kindle_target_id`, `inbox_path`, `created_at` | First-class workspace switcher |
 | `folders` | `id`, `library_id` (FK), `parent_id` (FK self, nullable), `name`, `created_at` | Unique `(library_id, parent_id, name)` |
-| `book_assets` | `id`, `original_sha256` (UNIQUE), `original_filename`, `original_format`, `original_size_bytes`, `epub_ready`, `epub_size_bytes`, `cover_path`, `created_at` | Content-addressed files on disk |
-| `books` | `id`, `library_id` (FK), `asset_id` (FK), `folder_id` (FK, nullable), `title`, `author`, `series`, `series_index`, `language`, `isbn`, `published_year`, `description`, `notes`, `is_favorite`, `conversion_status`, `created_at`, `updated_at` | Unique `(library_id, asset_id)`; `conversion_status` ∈ `pending`, `queued`, `converting`, `ready`, `failed` |
+| `book_assets` | `id`, `original_sha256` (UNIQUE), `original_filename`, `original_format`, `original_size_bytes`, `epub_ready`, `epub_size_bytes`, `cover_path`, `cover_color`, `cover_version`, `cover_source`, `created_at` | Content-addressed files on disk; cover fields per §3.4 |
+| `books` | `id`, `library_id` (FK), `asset_id` (FK), `folder_id` (FK, nullable), `title`, `author`, `series`, `series_index`, `language`, `isbn`, `published_year`, `publisher`, `description`, `metadata_sources` (JSON `{field: source}`), `enriched_at`, `notes`, `is_favorite`, `conversion_status`, `created_at`, `updated_at` | Unique `(library_id, asset_id)`; `conversion_status` ∈ `pending`, `queued`, `converting`, `ready`, `failed` |
 | `books_fts` | Virtual FTS5 table (`rowid` = `books.id`) indexing `title`, `author`, `series`, `isbn`, `original_filename`, `notes` | Synced by the service layer; text is diacritic-folded in Python (e.g. `ł`→`l`) before indexing and querying |
 | `kindle_targets` | `id`, `name`, `email`, `created_at` | Reusable across libraries |
 | `send_logs` | `id`, `book_id` (FK), `kindle_target_id` (FK), `sent_at`, `file_size_bytes`, `status`, `error_message` | Tracks all Send-to-Kindle attempts |
-| `jobs` | `id`, `type`, `asset_id` (FK, nullable, SET NULL), `book_id` (FK, nullable, SET NULL), `payload_json`, `status`, `progress`, `progress_message`, `log_text`, `error_message`, `attempts`, `cancel_requested`, `created_at`, `started_at`, `finished_at` | SQLite-backed worker queue (`convert`, `enrich`, `send`, `compress`); statuses `queued`/`running`/`succeeded`/`failed`/`cancelled`; log capped at 256 KB (tail kept) |
+| `jobs` | `id`, `type`, `asset_id` (FK, nullable, SET NULL), `book_id` (FK, nullable, SET NULL), `payload_json`, `status`, `progress`, `progress_message`, `log_text`, `error_message`, `result_json`, `attempts`, `cancel_requested`, `created_at`, `started_at`, `finished_at` | SQLite-backed worker queue (`convert`, `enrich`, `cover`, `writeback`, `send`, `compress`); statuses `queued`/`running`/`succeeded`/`failed`/`cancelled`; log capped at 256 KB (tail kept); `result_json` holds what the UI needs afterwards (enrich: query, candidates, provider outcomes) |
+| `metadata_cache` | `key` (PK, SHA-256 of provider + URL), `provider`, `url`, `status_code`, `body`, `fetched_at`, `expires_at` | Cached provider responses (§3.4) |
 | `settings` | `key` (PK), `value_json`, `is_secret`, `updated_at` | SMTP, AI provider profiles, app prefs |
 
 ---
@@ -191,20 +194,21 @@ Target runtime: single Docker container on modest home-server hardware (e.g., In
   - `GET /libraries/{id}/books` (query: `folder_id`, `include_subfolders` (default true), `q`, `favorite`, `format` (repeatable), `language` (repeatable), `conversion_status`, `sent`, `sort`, `order`, `page`, `limit`)
   - `POST /libraries/{id}/books/upload` (multipart file upload + optional `folder_id`)
   - `GET /books/{id}`, `PATCH /books/{id}`, `DELETE /books/{id}`
-  - `POST /libraries/{id}/books/bulk` (`book_ids`, `action`: `move` | `copy` | `favorite` | `unfavorite` | `send` | `convert` | `delete`, plus action params such as `folder_id`, `target_library_id`, `kindle_target_id`)
+  - `POST /libraries/{id}/books/bulk` (`book_ids`, `action`: `move` | `copy` | `favorite` | `unfavorite` | `send` | `convert` | `enrich` | `delete`, plus action params such as `folder_id`, `target_library_id`, `kindle_target_id`)
   - `POST /books/{id}/copy` (`target_library_id`, optional `target_folder_id`)
-  - `PUT /books/{id}/cover` (file upload or image URL)
-  - `GET /books/{id}/files/epub`, `GET /books/{id}/files/original`, `GET /books/{id}/files/cover`
+  - `PATCH /books/{id}` marks edited metadata fields as `user` and queues a `writeback` job when an EPUB-visible field changed
+  - `PUT /books/{id}/cover`: multipart `file` (normalized at once) or JSON `{"url"}` / form `url` (queues a `cover` job) → `{book, job}`; `422` for non-images, images under 64 px, over 15 MB, or non-http(s) links
+  - `GET /books/{id}/files/epub`, `GET /books/{id}/files/original`, `GET /books/{id}/files/cover` (`?v=<cover_version>` → immutable caching). Book summaries carry `has_cover`, `cover_color`, `cover_version`; details add `publisher`, `metadata_sources`, `enriched_at` and `asset.cover_source`.
 - **Conversion & Enrichment:**
   - `POST /books/{id}/convert` (`mode`: `auto` | `calibre` | `ai_structured` | `ai_agentic`, optional `model` override, optional `time_limit_minutes` for agentic) → `202` with the queued job; `409` while a conversion of the same file is queued/running, `422` when the mode does not fit the format (Calibre: MOBI/AZW3/FB2/DOCX/RTF/TXT; AI: PDF)
-  - `POST /books/{id}/enrich` (fetch candidates or auto-apply)
-  - `POST /books/{id}/enrich/apply` (apply selected candidate + write back to EPUB)
+  - `POST /books/{id}/enrich` (`query` (free text or ISBN, optional), `auto_apply` (default false), `lookup` (default true)) → `202` with the queued job; `409` while a lookup for the book runs (a queued manual lookup is replaced instead). Candidates arrive in `GET /jobs/{id}` → `result.candidates` (`provider`, `provider_label`, `provider_id`, `meta`, `cover_url`, `url`, `score`, `note`).
+  - `POST /books/{id}/enrich/apply` (`provider`, `fields` (only the fields to change), optional `cover_url`) → `{book, job}`: fields are applied at once; the job downloads the cover and/or writes back to the EPUB
 - **Kindle & Delivery:**
   - `GET /kindle-targets`, `POST /kindle-targets`, `PATCH /kindle-targets/{id}`, `DELETE /kindle-targets/{id}`
   - `POST /books/{id}/send` (`kindle_target_id`, optional `compress_if_needed`)
   - `GET /books/{id}/send-logs`
-- **Jobs:** `GET /jobs` (query: `status` (repeatable), `book_id`, `limit`, `offset`; returns `items`, `total`, `active`; running first, then queued in queue order, then newest; each item carries `title`, `format`, `book_ids`), `GET /jobs/{id}` (adds `log_text`), `POST /jobs/{id}/retry`, `POST /jobs/{id}/cancel`
-- **Settings:** `GET /settings`, `PATCH /settings`, `POST /settings/test-smtp`, `POST /settings/test-ai`. Currently `{"ai": {"text": {...}, "vision": {...}}}`; each profile returns `base_url`, `model`, `api_key_set`, `api_key_hint`, `configured`. In `PATCH`, an omitted field is kept and `null`/`""` clears it.
+- **Jobs:** `GET /jobs` (query: `status` (repeatable), `book_id`, `limit`, `offset`; returns `items`, `total`, `active`; running first, then queued in queue order, then newest; each item carries `title`, `format`, `book_ids`), `GET /jobs/{id}` (adds `log_text` and `result`), `POST /jobs/{id}/retry`, `POST /jobs/{id}/cancel`
+- **Settings:** `GET /settings`, `PATCH /settings`, `POST /settings/test-smtp`, `POST /settings/test-ai`. Currently `{"ai": {"text": {...}, "vision": {...}}, "metadata": {"providers": {"bn", "lubimyczytac", "google_books", "open_library": bool}, "lookup_on_upload": bool, "ai_cleanup": bool}}`; each AI profile returns `base_url`, `model`, `api_key_set`, `api_key_hint`, `configured`. In `PATCH`, an omitted field is kept and `null`/`""` clears it.
 
 ---
 
@@ -220,9 +224,11 @@ alexandria/
 │   │   ├── schemas/        # Pydantic request/response schemas
 │   │   ├── services/
 │   │   │   ├── storage.py      # Content-addressed file management
-│   │   │   ├── sanitizer.py    # EPUB UTF-8 & Kindle sanitizer + metadata write-back
+│   │   │   ├── sanitizer.py    # EPUB UTF-8 & Kindle sanitizer (metadata write-back: metadata/writeback.py)
 │   │   │   ├── converter/      # Calibre, AI structured PDF, AI agentic rescue
-│   │   │   ├── metadata/       # Embedded, BN API, Lubimyczytać, Google Books, Open Library
+│   │   │   ├── metadata/       # embedded, filename, inference, http (cache/rate limit), providers/, scoring, writeback
+│   │   │   ├── enrichment.py   # enrich / cover / writeback jobs
+│   │   │   ├── covers.py       # cover.webp normalization
 │   │   │   ├── kindle.py       # SMTP sender, size check, image compression
 │   │   │   └── worker.py       # SQLite job queue runner
 │   │   └── main.py
