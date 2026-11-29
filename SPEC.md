@@ -103,31 +103,35 @@ Target runtime: single Docker container on modest home-server hardware (e.g., In
   - Selected covers return to full color with an oxblood ring and a check badge; once anything is selected, the other covers show empty check circles. When grouped by date, each section header offers "Select" for that section.
   - Cmd/Ctrl+click toggles one book, Shift+click selects a range, Cmd/Ctrl+A selects all visible books, Esc clears.
   - Shift+Cmd/Ctrl+drag adds to the existing selection instead of replacing it.
-  - While a selection exists, a floating action bar offers: Send to Kindle, Move to folder, Copy to library, Favorite, Find metadata, Delete. Bulk actions are enqueued as jobs where they touch the worker (send, convert, enrich; the API supports `convert`, the bar does not offer it yet). Bulk "Find metadata" auto-applies confident matches only.
+  - While a selection exists, a floating action bar offers: Send to Kindle, Move to folder, Copy to library, Favorite, Find metadata, Delete. Bulk actions are enqueued as jobs where they touch the worker (send, convert, enrich; the API supports `convert`, the bar does not offer it yet). Bulk "Find metadata" auto-applies confident matches only; bulk "Send to Kindle" opens the Send dialog (Kindles, sizes against the limit, optional image shrinking).
 - **Filtering:** By folder, favorites only, format, language, tag/series, conversion status, sent/unsent. Filters live behind a filter control, not as top-level chips.
 - **Search:** SQLite FTS5 index over `title`, `author`, `series`, `isbn`, `original_filename`, and `notes`.
 
 ### 3.6 In-App EPUB Reader
-- Built into the Vue frontend (`epubjs`) to inspect converted EPUBs directly in the browser.
+- Built into the Vue frontend (`epubjs`) to inspect converted EPUBs directly in the browser: a full-screen route (`/books/{id}/read`, no sidebar) that loads `GET /books/{id}/files/epub`.
 - Features:
-  - Table of contents drawer
-  - Paginated and scrolled reading modes
-  - Adjustable font size and Light / Sepia / Dark themes
-  - Quick view toggle to open `original.pdf` (when applicable) for side-by-side conversion QA
+  - Table of contents drawer (nested entries, the current chapter marked; the chapter title also sits in the header)
+  - Paginated and scrolled reading modes (arrow keys and Page Up/Down turn pages)
+  - Adjustable font size (14–28 px) and Light / Sepia / Dark themes, text set in Literata (self-hosted, loaded into the book's iframe from `/fonts/reader.css`); books' scripts never run
+  - Quick view toggle to open `original.pdf` (when the original is a PDF) side by side for conversion QA, in the browser's own PDF viewer (`GET /books/{id}/files/original?inline=true`); below ~900 px it replaces the EPUB instead
+- Reader preferences (mode, size, theme) persist per browser in `localStorage`; the reading position does not (§3.5).
 
 ### 3.7 Send to Kindle & Delivery History
-- **Targets:** Manage multiple named Kindle destinations (`name`, `email` e.g. `user@kindle.com`). Each library may configure a default target.
-- **Transport:** Standard **SMTP** (`host`, `port`, TLS/STARTTLS, `username`, `password`, `from_email`) with a one-click **Gmail App Password** preset (`smtp.gmail.com:587`, STARTTLS).
-- **Pre-flight pipeline:**
-  1. Verify `book.epub` exists (if not, prompt/enqueue conversion first).
-  2. Run **EPUB UTF-8 & Kindle sanitizer**:
+- **Targets:** Manage multiple named Kindle destinations (`name`, `email` e.g. `user@kindle.com`, unique case-insensitively) on the **Kindle** page (sidebar), which also shows each target's last delivery and the delivery history of every library. Each library may configure a default target (`libraries.default_kindle_target_id`); the first Kindle added becomes the default of every library without one. Removing a Kindle keeps its history (the address is kept on each log) and cancels its queued sends.
+- **Transport:** Standard **SMTP** (`host`, `port`, security `starttls` | `ssl` | `none`, `username`, `password`, `from_email`; an empty sender falls back to the username) with a one-click **Gmail App Password** preset (`smtp.gmail.com:587`, STARTTLS) in Settings › Email for Kindle. The password is a Fernet secret (`smtp.password`), masked like the AI keys. Login and recipient errors are reported in plain words, with the password scrubbed. `POST /settings/test-smtp` is deferred to Milestone 5.
+- **Sending** (`POST /books/{id}/send`, bulk `send`, the "Send to Kindle" button, the cover overlay and the selection bar) only queues a `send` job per book and Kindle (one active per pair). The request checks what it can answer at once (a Kindle or the library default, SMTP configured, `book.epub` exists: otherwise "convert it first", and the dialog offers to queue the conversion); bulk send skips books without an EPUB.
+- **Pre-flight pipeline** (in the job):
+  1. Verify `book.epub` exists.
+  2. Write **the sending book's own metadata and cover** into a temporary copy (`metadata.writeback.write_back`), which runs the **EPUB UTF-8 & Kindle sanitizer**:
      - Ensure every XHTML/HTML spine document declares `<?xml version="1.0" encoding="utf-8"?>` and `<meta charset="utf-8"/>`.
      - Validate OPF/NCX/nav structure and UTF-8 encoding (prevents Amazon silent E999 rejections and Polish diacritic mojibake).
-  3. Check attachment size against configurable limit (default 20 MB raw / ~25 MB MIME). Offer optional image compression pass to fit oversized EPUBs under the limit.
-- **Delivery history:** Record every attempt in `send_logs` (`book_id`, `kindle_target_id`, `sent_at`, `file_size_bytes`, `status`, `error_message`). Display latest send badge per target on book cards/detail views and full history log.
+     `book.epub` itself is not rewritten by sending (§3.4, "Shared files").
+  3. Check the copy against the size limit (Settings, `kindle.size_limit_mb`, default 20 MB raw ≈ 27 MB as MIME). Over the limit the job fails with a clear message unless `compress_if_needed` is set: then JPEG/PNG/WebP images are re-encoded in place (same names and formats) at decreasing sizes (1600 px q82 → 1200 px q72 → 1000 px q62 → 800 px q52) until it fits. The stored EPUB is never changed.
+  4. Mail it with `smtplib`: the attachment is named `Author - Title.epub` (NFC, characters mail clients and file systems reject removed, Polish diacritics kept and encoded per RFC 2231), subject = title.
+- **Delivery history:** Every attempt that reaches the job is recorded in `send_logs` (`book_id`, `kindle_target_id`, `recipient`, `sent_at`, `file_size_bytes`, `status` `sent` | `failed`, `error_message`, `compressed`, `job_id`): `sent` right after SMTP accepted the message, `failed` when the job fails. A send job requeued after a crash does not mail again once its `sent` log exists. Book summaries carry the latest attempt per Kindle (`sends`); the cover overlay shows the latest successful send, the book page lists every Kindle's latest attempt and the full history (with Retry for failures), and the `last_sent` sort and `sent` filter count `sent` logs only.
 
 ### 3.8 Configuration, Secrets & Authentication
-- Settings stored in SQLite `settings` table; secrets (`smtp_password`, AI API keys) encrypted at rest via Fernet using `ALEXANDRIA_SECRET_KEY` (any string; a non-Fernet value is stretched with SHA-256; auto-generated into `/data/.secret_key` with mode 0600 if not provided via env var). Secrets are always masked in API responses (`sk-…4f2a`: a short prefix and the last four characters) and never logged; provider error messages are scrubbed of the key. Keys: `ai.text` / `ai.vision` hold `{base_url, model}`, the API key lives in its own secret row (`ai.text.api_key`, `ai.vision.api_key`). A key that no longer decrypts (rotated secret) is reported as unreadable, not returned.
+- Settings stored in SQLite `settings` table; secrets (`smtp.password`, AI API keys) encrypted at rest via Fernet using `ALEXANDRIA_SECRET_KEY` (any string; a non-Fernet value is stretched with SHA-256; auto-generated into `/data/.secret_key` with mode 0600 if not provided via env var). Secrets are always masked in API responses (`sk-…4f2a`: a short prefix and the last four characters) and never logged; provider error messages are scrubbed of the key. Keys: `ai.text` / `ai.vision` hold `{base_url, model}`, the API key lives in its own secret row (`ai.text.api_key`, `ai.vision.api_key`). A key that no longer decrypts (rotated secret) is reported as unreadable, not returned.
 - **Opt-in single-operator auth (first-run setup):**
   - On first launch, a setup screen lets the operator either **enable password auth** (set a single password, stored hashed with `argon2`/`scrypt` in SQLite) or explicitly choose **no authentication** (for private Tailscale/LAN-only deployments). Can be changed later in Settings or overridden via `ALEXANDRIA_AUTH_MODE` (`password` | `none`).
   - When enabled: `POST /api/v1/auth/login` sets an `HttpOnly`, `SameSite=Lax` signed session cookie (30-day TTL) with IP rate-limiting on login attempts. All `/api/v1/*` routes except `/health`, `/auth/status`, `/auth/setup`, and `/auth/login` require a valid session.
@@ -147,7 +151,7 @@ Target runtime: single Docker container on modest home-server hardware (e.g., In
   | `on-accent` | `#FBF5EC` | Text on oxblood |
   | `danger` | `#C0392B` | Errors (kept distinct from oxblood) |
 - **Accent amount ("Balanced"):** Oxblood for the wordmark, toolbar icons, the active nav dot, the single primary action per view, and a hairline under the page title. Never for large surfaces.
-- **Covers:** At rest, covers render as an oxblood duotone: a static SVG filter (`#oxblood-duotone` in `index.html`: luminance mapped from deep oxblood shadows through the accent to parchment highlights) applied with CSS `filter: url(#oxblood-duotone)` to `cover.webp`. On hover/focus the cover returns to full color by fading in an unfiltered copy stacked on top (opacity only; never animate `filter` itself), lifts 2px, and an ink overlay slides up with title, author and quick actions (read, favorite, send). On touch-only devices (`hover: none`) a quiet caption with title, author and favorite stays on the bottom edge of every cover, a tap opens the book, and a long-press toggles selection. On hybrid devices (touch screen + hover), the first tap reveals the overlay and the second opens the book.
+- **Covers:** At rest, covers render as an oxblood duotone: a static SVG filter (`#oxblood-duotone` in `index.html`: luminance mapped from deep oxblood shadows through the accent to parchment highlights) applied with CSS `filter: url(#oxblood-duotone)` to `cover.webp`. On hover/focus the cover returns to full color by fading in an unfiltered copy stacked on top (opacity only; never animate `filter` itself), lifts 2px, and an ink overlay slides up with title, author, the latest send and quick actions (read and send once the EPUB is ready, favorite). On touch-only devices (`hover: none`) a quiet caption with title, author and favorite stays on the bottom edge of every cover, a tap opens the book, and a long-press toggles selection. On hybrid devices (touch screen + hover), the first tap reveals the overlay and the second opens the book.
 - **Typography:** Three faces, each with one job. All are free on Google Fonts and cover Polish diacritics; self-host them (WOFF2, subset to Latin + Latin Extended) so the app works offline and text doesn't jump when fonts load.
   - **EB Garamond** (display serif): wordmark, page and book titles, author names, italic links and tags. It has a small x-height, so set it about 10–15% larger than a typical text face (or use `font-size-adjust: .46`).
   - **Literata** (reading serif): long reading text, i.e. the in-app reader and book descriptions.
@@ -177,9 +181,9 @@ Target runtime: single Docker container on modest home-server hardware (e.g., In
 | `book_assets` | `id`, `original_sha256` (UNIQUE), `original_filename`, `original_format`, `original_size_bytes`, `epub_ready`, `epub_size_bytes`, `cover_path`, `cover_color`, `cover_version`, `cover_source`, `created_at` | Content-addressed files on disk; cover fields per §3.4 |
 | `books` | `id`, `library_id` (FK), `asset_id` (FK), `folder_id` (FK, nullable), `title`, `author`, `series`, `series_index`, `language`, `isbn`, `published_year`, `publisher`, `description`, `metadata_sources` (JSON `{field: source}`), `enriched_at`, `notes`, `is_favorite`, `conversion_status`, `created_at`, `updated_at` | Unique `(library_id, asset_id)`; `conversion_status` ∈ `pending`, `queued`, `converting`, `ready`, `failed` |
 | `books_fts` | Virtual FTS5 table (`rowid` = `books.id`) indexing `title`, `author`, `series`, `isbn`, `original_filename`, `notes` | Synced by the service layer; text is diacritic-folded in Python (e.g. `ł`→`l`) before indexing and querying |
-| `kindle_targets` | `id`, `name`, `email`, `created_at` | Reusable across libraries |
-| `send_logs` | `id`, `book_id` (FK), `kindle_target_id` (FK), `sent_at`, `file_size_bytes`, `status`, `error_message` | Tracks all Send-to-Kindle attempts |
-| `jobs` | `id`, `type`, `asset_id` (FK, nullable, SET NULL), `book_id` (FK, nullable, SET NULL), `payload_json`, `status`, `progress`, `progress_message`, `log_text`, `error_message`, `result_json`, `attempts`, `cancel_requested`, `created_at`, `started_at`, `finished_at` | SQLite-backed worker queue (`convert`, `enrich`, `cover`, `writeback`, `send`, `compress`); statuses `queued`/`running`/`succeeded`/`failed`/`cancelled`; log capped at 256 KB (tail kept); `result_json` holds what the UI needs afterwards (enrich: query, candidates, provider outcomes) |
+| `kindle_targets` | `id`, `name`, `email`, `created_at` | Reusable across libraries; a library points at its default |
+| `send_logs` | `id`, `book_id` (FK), `kindle_target_id` (FK, SET NULL), `recipient`, `sent_at`, `file_size_bytes`, `status` (`sent` \| `failed`), `error_message`, `compressed`, `job_id` (FK, SET NULL) | Tracks all Send-to-Kindle attempts (§3.7) |
+| `jobs` | `id`, `type`, `asset_id` (FK, nullable, SET NULL), `book_id` (FK, nullable, SET NULL), `payload_json`, `status`, `progress`, `progress_message`, `log_text`, `error_message`, `result_json`, `attempts`, `cancel_requested`, `created_at`, `started_at`, `finished_at` | SQLite-backed worker queue (`convert`, `enrich`, `cover`, `writeback`, `send`; image compression runs inside `send`); statuses `queued`/`running`/`succeeded`/`failed`/`cancelled`; log capped at 256 KB (tail kept); `result_json` holds what the UI needs afterwards (enrich: query, candidates, provider outcomes) |
 | `metadata_cache` | `key` (PK, SHA-256 of provider + URL), `provider`, `url`, `status_code`, `body`, `fetched_at`, `expires_at` | Cached provider responses (§3.4) |
 | `settings` | `key` (PK), `value_json`, `is_secret`, `updated_at` | SMTP, AI provider profiles, app prefs |
 
@@ -194,21 +198,21 @@ Target runtime: single Docker container on modest home-server hardware (e.g., In
   - `GET /libraries/{id}/books` (query: `folder_id`, `include_subfolders` (default true), `q`, `favorite`, `format` (repeatable), `language` (repeatable), `conversion_status`, `sent`, `sort`, `order`, `page`, `limit`)
   - `POST /libraries/{id}/books/upload` (multipart file upload + optional `folder_id`)
   - `GET /books/{id}`, `PATCH /books/{id}`, `DELETE /books/{id}`
-  - `POST /libraries/{id}/books/bulk` (`book_ids`, `action`: `move` | `copy` | `favorite` | `unfavorite` | `send` | `convert` | `enrich` | `delete`, plus action params such as `folder_id`, `target_library_id`, `kindle_target_id`)
+  - `POST /libraries/{id}/books/bulk` (`book_ids`, `action`: `move` | `copy` | `favorite` | `unfavorite` | `send` | `convert` | `enrich` | `delete`, plus action params such as `folder_id`, `target_library_id`, `kindle_target_id` (default: the library's), `compress_if_needed`; `send` fails the request without SMTP or a Kindle and skips books without an EPUB)
   - `POST /books/{id}/copy` (`target_library_id`, optional `target_folder_id`)
   - `PATCH /books/{id}` marks edited metadata fields as `user` and queues a `writeback` job when an EPUB-visible field changed
   - `PUT /books/{id}/cover`: multipart `file` (normalized at once) or JSON `{"url"}` / form `url` (queues a `cover` job) → `{book, job}`; `422` for non-images, images under 64 px, over 15 MB, or non-http(s) links
-  - `GET /books/{id}/files/epub`, `GET /books/{id}/files/original`, `GET /books/{id}/files/cover` (`?v=<cover_version>` → immutable caching). Book summaries carry `has_cover`, `cover_color`, `cover_version`; details add `publisher`, `metadata_sources`, `enriched_at` and `asset.cover_source`.
+  - `GET /books/{id}/files/epub`, `GET /books/{id}/files/original` (`?inline=true` → `Content-Disposition: inline`, for the reader's PDF view), `GET /books/{id}/files/cover` (`?v=<cover_version>` → immutable caching). Book summaries carry `has_cover`, `cover_color`, `cover_version`, `epub_size_bytes`, `last_sent_at` and `sends` (latest attempt per Kindle: `kindle_target_id`, `target_name`, `status`, `sent_at`); details add `publisher`, `metadata_sources`, `enriched_at` and `asset.cover_source`.
 - **Conversion & Enrichment:**
   - `POST /books/{id}/convert` (`mode`: `auto` | `calibre` | `ai_structured` | `ai_agentic`, optional `model` override, optional `time_limit_minutes` for agentic) → `202` with the queued job; `409` while a conversion of the same file is queued/running, `422` when the mode does not fit the format (Calibre: MOBI/AZW3/FB2/DOCX/RTF/TXT; AI: PDF)
   - `POST /books/{id}/enrich` (`query` (free text or ISBN, optional), `auto_apply` (default false), `apply_isbn_match` (default false; apply a record carrying the book's own ISBN), `lookup` (default true)) → `202` with the queued job; `409` while a lookup for the book runs (a queued manual lookup is replaced instead). Candidates arrive in `GET /jobs/{id}` → `result.candidates` (`provider`, `provider_label`, `provider_id`, `meta`, `cover_url`, `url`, `score`, `note`); `result.applied` / `applied_label` / `applied_fields` say what was applied automatically.
   - `POST /books/{id}/enrich/apply` (`provider`, `fields` (only the fields to change), optional `cover_url`) → `{book, job}`: fields are applied at once; the job downloads the cover and/or writes back to the EPUB
 - **Kindle & Delivery:**
-  - `GET /kindle-targets`, `POST /kindle-targets`, `PATCH /kindle-targets/{id}`, `DELETE /kindle-targets/{id}`
-  - `POST /books/{id}/send` (`kindle_target_id`, optional `compress_if_needed`)
-  - `GET /books/{id}/send-logs`
+  - `GET /kindle-targets` (each with `default_for` libraries and `last_send`), `POST /kindle-targets`, `PATCH /kindle-targets/{id}`, `DELETE /kindle-targets/{id}`; `409` for a duplicate address. Library defaults: `PATCH /libraries/{id}` `default_kindle_target_id`.
+  - `POST /books/{id}/send` (`kindle_target_id` (default: the library's), optional `compress_if_needed`) → `202` with the queued `send` job; `422` without a Kindle, `409` without SMTP, without an EPUB, or while the same book is already on its way to that Kindle
+  - `GET /books/{id}/send-logs`, `GET /send-logs` (query: `kindle_target_id`, `limit`, `offset`) → `{items, total}`, newest first; each item carries `book_title`, `library_id`, `target_name` (null once removed), `recipient`
 - **Jobs:** `GET /jobs` (query: `status` (repeatable), `book_id`, `limit`, `offset`; returns `items`, `total`, `active`; running first, then queued in queue order, then newest; each item carries `title`, `format`, `book_ids`), `GET /jobs/{id}` (adds `log_text` and `result`), `POST /jobs/{id}/retry`, `POST /jobs/{id}/cancel`
-- **Settings:** `GET /settings`, `PATCH /settings`, `POST /settings/test-smtp`, `POST /settings/test-ai`. Currently `{"ai": {"text": {...}, "vision": {...}}, "metadata": {"providers": {"bn", "google_books", "open_library": bool}, "lookup_on_upload": bool, "ai_cleanup": bool}}`; each AI profile returns `base_url`, `model`, `api_key_set`, `api_key_hint`, `configured`. In `PATCH`, an omitted field is kept and `null`/`""` clears it.
+- **Settings:** `GET /settings`, `PATCH /settings`, `POST /settings/test-smtp`, `POST /settings/test-ai`. Currently `{"ai": {"text": {...}, "vision": {...}}, "metadata": {"providers": {"bn", "google_books", "open_library": bool}, "lookup_on_upload": bool, "ai_cleanup": bool}, "smtp": {"host", "port", "security", "username", "from_email", "password_set", "password_hint", "configured"}, "kindle": {"size_limit_mb": 20}}`; each AI profile returns `base_url`, `model`, `api_key_set`, `api_key_hint`, `configured`; `PATCH` takes `smtp.password` (never returned). In `PATCH`, an omitted field is kept and `null`/`""` clears it.
 
 ---
 
@@ -229,7 +233,8 @@ alexandria/
 │   │   │   ├── metadata/       # embedded, filename, inference, http (cache/rate limit), providers/, scoring, writeback
 │   │   │   ├── enrichment.py   # enrich / cover / writeback jobs
 │   │   │   ├── covers.py       # cover.webp normalization
-│   │   │   ├── kindle.py       # SMTP sender, size check, image compression
+│   │   │   ├── kindle.py       # SMTP sender, attachment name, image compression
+│   │   │   ├── sending.py      # Kindle targets, send logs, the send job
 │   │   │   └── worker.py       # SQLite job queue runner
 │   │   └── main.py
 │   ├── alembic/            # DB migrations
@@ -238,9 +243,9 @@ alexandria/
 ├── frontend/
 │   ├── src/
 │   │   ├── api/            # Typed API client
-│   │   ├── components/     # UI components, UploadDropzone, FolderTree, EpubReader
+│   │   ├── components/     # UI components, FolderTree, SendDialog, SendHistory, KindleTargetDialog
 │   │   ├── stores/         # Pinia stores (library, books, jobs, settings)
-│   │   ├── views/          # LibraryView, BookDetailView, ReaderView, JobsView, SettingsView
+│   │   ├── views/          # LibraryView, BookDetailView, ReaderView, KindleView, JobsView, SettingsView
 │   │   └── main.ts
 │   ├── package.json
 │   └── vite.config.ts
