@@ -1,0 +1,428 @@
+"""Book entries: upload with SHA-256 dedupe, listing, copy-to-library, bulk actions.
+
+Assets (``book_assets``) are shared across libraries; ``books`` rows hold per-library state.
+An asset's files are only removed once no ``books`` row references it any more.
+"""
+
+from collections.abc import Iterable
+from dataclasses import dataclass
+from typing import BinaryIO
+
+from sqlalchemy import Select, func, select, text
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from app.core.config import SUPPORTED_FORMATS
+from app.core.text import title_from_filename
+from app.models import Book, BookAsset, Library, SendLog, utcnow
+from app.schemas import (
+    AssetOut,
+    BookDetail,
+    BookOut,
+    BookUpdate,
+    BulkAction,
+    BulkRequest,
+    BulkResponse,
+    BulkSkip,
+    FolderOut,
+    LibraryRef,
+    SortField,
+    UploadResult,
+)
+from app.services import folders as folder_service
+from app.services import search
+from app.services.errors import Conflict, Invalid, NotFound, NotImplementedYet
+from app.services.storage import StagedFile, Storage, TooLarge
+
+# Metadata copied when a book is copied into another library.
+_COPY_FIELDS = (
+    "title",
+    "author",
+    "series",
+    "series_index",
+    "language",
+    "isbn",
+    "published_year",
+    "description",
+    "notes",
+    "conversion_status",
+)
+
+
+# --- Serialization -------------------------------------------------------------------------
+
+
+def _last_sent_subquery():  # type: ignore[no-untyped-def]
+    return (
+        select(SendLog.book_id, func.max(SendLog.sent_at).label("last_sent_at"))
+        .where(SendLog.status == "sent")
+        .group_by(SendLog.book_id)
+        .subquery()
+    )
+
+
+def to_out(book: Book, last_sent_at=None) -> BookOut:  # type: ignore[no-untyped-def]
+    return BookOut(
+        id=book.id,
+        library_id=book.library_id,
+        folder_id=book.folder_id,
+        title=book.title,
+        author=book.author,
+        series=book.series,
+        series_index=book.series_index,
+        language=book.language,
+        isbn=book.isbn,
+        published_year=book.published_year,
+        is_favorite=book.is_favorite,
+        conversion_status=book.conversion_status,
+        format=book.asset.original_format,
+        has_cover=book.asset.cover_path is not None,
+        created_at=book.created_at,
+        updated_at=book.updated_at,
+        last_sent_at=last_sent_at,
+    )
+
+
+def get(session: Session, book_id: int) -> Book:
+    book = session.get(Book, book_id)
+    if book is None:
+        raise NotFound("Book not found")
+    return book
+
+
+def detail(session: Session, book_id: int) -> BookDetail:
+    book = get(session, book_id)
+    last_sent = session.scalar(
+        select(func.max(SendLog.sent_at)).where(
+            SendLog.book_id == book.id, SendLog.status == "sent"
+        )
+    )
+    siblings = session.execute(
+        select(Book.id, Library.id, Library.name, Library.slug)
+        .join(Library, Library.id == Book.library_id)
+        .where(Book.asset_id == book.asset_id, Book.id != book.id)
+        .order_by(Library.name)
+    ).all()
+    base = to_out(book, last_sent)
+    return BookDetail(
+        **base.model_dump(),
+        description=book.description,
+        notes=book.notes,
+        asset=AssetOut.model_validate(book.asset).model_copy(
+            update={"has_cover": book.asset.cover_path is not None}
+        ),
+        folder_path=[
+            FolderOut.model_validate(f) for f in folder_service.path(session, book.folder_id)
+        ],
+        also_in=[
+            LibraryRef(book_id=bid, library_id=lid, library_name=name, library_slug=slug)
+            for bid, lid, name, slug in siblings
+        ],
+    )
+
+
+# --- Listing -------------------------------------------------------------------------------
+
+
+@dataclass
+class BookQuery:
+    folder_id: int | None = None
+    include_subfolders: bool = True
+    q: str | None = None
+    favorite: bool | None = None
+    formats: list[str] | None = None
+    languages: list[str] | None = None
+    conversion_status: str | None = None
+    sent: bool | None = None
+    sort: SortField = SortField.created_at
+    order: str = "desc"
+    page: int = 1
+    limit: int = 100
+
+
+def list_books(session: Session, library_id: int, query: BookQuery) -> tuple[list[BookOut], int]:
+    last_sent = _last_sent_subquery()
+    stmt: Select = (
+        select(Book, last_sent.c.last_sent_at)
+        .join(BookAsset, BookAsset.id == Book.asset_id)
+        .outerjoin(last_sent, last_sent.c.book_id == Book.id)
+        .where(Book.library_id == library_id)
+    )
+    if query.folder_id is not None:
+        folder_service.get_in_library(session, library_id, query.folder_id)
+        ids = (
+            folder_service.subtree_ids(session, query.folder_id)
+            if query.include_subfolders
+            else [query.folder_id]
+        )
+        stmt = stmt.where(Book.folder_id.in_(ids))
+    if query.favorite is not None:
+        stmt = stmt.where(Book.is_favorite.is_(query.favorite))
+    if query.formats:
+        stmt = stmt.where(BookAsset.original_format.in_([f.lower() for f in query.formats]))
+    if query.languages:
+        stmt = stmt.where(Book.language.in_(query.languages))
+    if query.conversion_status:
+        stmt = stmt.where(Book.conversion_status == query.conversion_status)
+    if query.sent is not None:
+        stmt = stmt.where(
+            last_sent.c.last_sent_at.is_not(None)
+            if query.sent
+            else last_sent.c.last_sent_at.is_(None)
+        )
+    if query.q and (match := search.match_expression(query.q)):
+        stmt = stmt.where(
+            Book.id.in_(
+                select(text("rowid"))
+                .select_from(text("books_fts"))
+                .where(text("books_fts MATCH :match").bindparams(match=match))
+            )
+        )
+
+    total = session.scalar(select(func.count()).select_from(stmt.order_by(None).subquery())) or 0
+
+    desc = query.order == "desc"
+    sort_col = {
+        SortField.created_at: Book.created_at,
+        SortField.title: Book.title.collate("PL"),
+        SortField.author: Book.author.collate("PL"),
+        SortField.published_year: Book.published_year,
+        SortField.last_sent: last_sent.c.last_sent_at,
+    }[query.sort]
+    raw_col = {
+        SortField.title: Book.title,
+        SortField.author: Book.author,
+    }.get(query.sort, sort_col)
+    order = [raw_col.is_(None)]  # NULLs last in either direction
+    order.append(sort_col.desc() if desc else sort_col.asc())
+    if query.sort != SortField.title:
+        order.append(Book.title.collate("PL").asc())
+    order.append(Book.id.desc() if desc else Book.id.asc())
+
+    stmt = stmt.order_by(*order).offset((query.page - 1) * query.limit).limit(query.limit)
+    rows = session.execute(stmt).all()
+    return [to_out(book, sent_at) for book, sent_at in rows], total
+
+
+# --- Upload --------------------------------------------------------------------------------
+
+
+def _format_of(filename: str) -> str | None:
+    if "." not in filename:
+        return None
+    ext = filename.rsplit(".", 1)[1].lower()
+    return ext if ext in SUPPORTED_FORMATS else None
+
+
+def ingest(
+    session: Session,
+    storage: Storage,
+    library_id: int,
+    filename: str,
+    stream: BinaryIO,
+    folder_id: int | None,
+    max_bytes: int,
+) -> UploadResult:
+    """Store one uploaded file and create its ``books`` row (dedupe by SHA-256)."""
+    filename = filename.replace("\\", "/").rsplit("/", 1)[-1] or "untitled"
+    fmt = _format_of(filename)
+    if fmt is None:
+        return UploadResult(filename=filename, status="rejected", reason="Unsupported format")
+    try:
+        staged = storage.stage(stream, max_bytes)
+    except TooLarge:
+        return UploadResult(filename=filename, status="rejected", reason="File is too large")
+    if staged.size == 0:
+        storage.discard(staged)
+        return UploadResult(filename=filename, status="rejected", reason="File is empty")
+
+    try:
+        return _ingest_staged(session, storage, library_id, filename, fmt, staged, folder_id)
+    except IntegrityError:
+        # A concurrent upload of the same file won the race; retry against its rows.
+        session.rollback()
+        return _ingest_staged(session, storage, library_id, filename, fmt, staged, folder_id)
+
+
+def _ingest_staged(
+    session: Session,
+    storage: Storage,
+    library_id: int,
+    filename: str,
+    fmt: str,
+    staged: StagedFile,
+    folder_id: int | None,
+) -> UploadResult:
+    asset = session.scalar(select(BookAsset).where(BookAsset.original_sha256 == staged.sha256))
+    if asset is not None:
+        storage.discard(staged)
+        existing = session.scalar(
+            select(Book).where(Book.library_id == library_id, Book.asset_id == asset.id)
+        )
+        if existing is not None:
+            return UploadResult(
+                filename=filename,
+                status="skipped",
+                reason="Already in this library",
+                existing_book_id=existing.id,
+            )
+    else:
+        storage.commit(staged, fmt)
+        asset = BookAsset(
+            original_sha256=staged.sha256,
+            original_filename=filename,
+            original_format=fmt,
+            original_size_bytes=staged.size,
+            epub_ready=False,
+        )
+        session.add(asset)
+        session.flush()
+
+    book = Book(
+        library_id=library_id,
+        asset_id=asset.id,
+        folder_id=folder_id,
+        title=title_from_filename(filename),
+        conversion_status="pending",
+    )
+    session.add(book)
+    session.flush()
+    search.index_books(session, [book.id])
+    session.commit()
+    return UploadResult(filename=filename, status="added", book=to_out(book))
+
+
+# --- Edit / copy / delete ------------------------------------------------------------------
+
+
+def update_book(session: Session, book_id: int, data: BookUpdate) -> Book:
+    book = get(session, book_id)
+    fields = data.model_dump(exclude_unset=True)
+    if "folder_id" in fields:
+        folder_service.get_in_library(session, book.library_id, fields["folder_id"])
+    if "title" in fields and not (fields["title"] or "").strip():
+        raise Invalid("Title must not be blank")
+    for key, value in fields.items():
+        if isinstance(value, str):
+            value = value.strip() or None
+            if key == "title" and value is None:
+                continue
+        setattr(book, key, value)
+    book.updated_at = utcnow()
+    session.flush()
+    search.index_books(session, [book.id])
+    session.commit()
+    return book
+
+
+def copy_to_library(
+    session: Session, book: Book, target_library_id: int, target_folder_id: int | None
+) -> Book:
+    """New ``books`` row in another library, sharing the same asset (no file copy)."""
+    if session.get(Library, target_library_id) is None:
+        raise NotFound("Target library not found")
+    folder_service.get_in_library(session, target_library_id, target_folder_id)
+    exists = session.scalar(
+        select(Book.id).where(Book.library_id == target_library_id, Book.asset_id == book.asset_id)
+    )
+    if exists is not None:
+        raise Conflict("Already in the target library")
+    clone = Book(
+        library_id=target_library_id,
+        asset_id=book.asset_id,
+        folder_id=target_folder_id,
+        **{f: getattr(book, f) for f in _COPY_FIELDS},
+    )
+    session.add(clone)
+    session.flush()
+    search.index_books(session, [clone.id])
+    return clone
+
+
+def delete_books(session: Session, storage: Storage, book_ids: Iterable[int]) -> list[int]:
+    """Delete ``books`` rows, then remove any asset that no other row references."""
+    books = list(session.scalars(select(Book).where(Book.id.in_(list(book_ids)))))
+    if not books:
+        return []
+    deleted = [b.id for b in books]
+    asset_ids = {b.asset_id for b in books}
+    search.unindex_books(session, deleted)
+    for b in books:
+        session.delete(b)
+    session.flush()
+
+    orphaned = list(
+        session.scalars(
+            select(BookAsset).where(
+                BookAsset.id.in_(asset_ids),
+                ~select(Book.id).where(Book.asset_id == BookAsset.id).exists(),
+            )
+        )
+    )
+    shas = [a.original_sha256 for a in orphaned]
+    for asset in orphaned:
+        session.delete(asset)
+    session.commit()
+    # Files go last, once the rows are gone; a crash here only leaves unreferenced files behind.
+    for sha in shas:
+        storage.remove_asset(sha)
+    return deleted
+
+
+# --- Bulk ----------------------------------------------------------------------------------
+
+
+def bulk(session: Session, storage: Storage, library_id: int, req: BulkRequest) -> BulkResponse:
+    ids = list(dict.fromkeys(req.book_ids))
+    books = list(
+        session.scalars(select(Book).where(Book.id.in_(ids), Book.library_id == library_id))
+    )
+    found = {b.id for b in books}
+    missing = [i for i in ids if i not in found]
+    if missing:
+        raise NotFound(f"Books not found in this library: {missing[:20]}")
+
+    resp = BulkResponse(action=req.action, affected=[])
+    match req.action:
+        case BulkAction.send:
+            raise NotImplementedYet("Send to Kindle arrives in a later milestone")
+        case BulkAction.move:
+            folder_service.get_in_library(session, library_id, req.folder_id)
+            now = utcnow()
+            for b in books:
+                b.folder_id = req.folder_id
+                b.updated_at = now
+            resp.affected = [b.id for b in books]
+            session.commit()
+        case BulkAction.favorite | BulkAction.unfavorite:
+            value = req.action == BulkAction.favorite
+            now = utcnow()
+            for b in books:
+                if b.is_favorite != value:
+                    b.is_favorite = value
+                    b.updated_at = now
+            resp.affected = [b.id for b in books]
+            session.commit()
+        case BulkAction.copy:
+            if req.target_library_id is None:
+                raise Invalid("target_library_id is required for copy")
+            if req.target_library_id == library_id:
+                raise Invalid("Books are already in this library")
+            if session.get(Library, req.target_library_id) is None:
+                raise NotFound("Target library not found")
+            folder_service.get_in_library(session, req.target_library_id, req.target_folder_id)
+            for b in books:
+                try:
+                    with session.begin_nested():
+                        clone = copy_to_library(
+                            session, b, req.target_library_id, req.target_folder_id
+                        )
+                except (Conflict, IntegrityError):
+                    resp.skipped.append(BulkSkip(book_id=b.id, reason="Already in that library"))
+                    continue
+                resp.affected.append(b.id)
+                resp.created.append(clone.id)
+            session.commit()
+        case BulkAction.delete:
+            resp.affected = delete_books(session, storage, ids)
+    return resp
