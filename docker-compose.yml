@@ -1,0 +1,12 @@
+services:
+  alexandria:
+    build: .
+    image: alexandria:latest
+    container_name: alexandria
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    environment:
+      ALEXANDRIA_DATA_DIR: /data
+    volumes:
+      - ./data:/data

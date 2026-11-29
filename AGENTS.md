@@ -39,17 +39,27 @@ Alexandria is a self-hosted, single-operator, multi-library ebook manager (FastA
 
 ## Standard Commands
 
-Update these commands once `pyproject.toml` and `package.json` are scaffolded:
-
 ```bash
-# Backend
-cd backend && uv run ruff check . && uv run pytest
+# Backend: lint, format check, tests (uv manages Python 3.12 and the venv)
+cd backend && uv run ruff check . && uv run ruff format --check . && uv run pytest
 
-# Frontend
-cd frontend && npm run typecheck && npm run build
+# Backend dev server on :8000 (runs Alembic migrations on startup; data in backend/data)
+cd backend && uv run uvicorn app.main:app --reload --port 8000
+
+# New migration after changing app/models
+cd backend && uv run alembic revision --autogenerate -m "describe change"
+
+# Demo data for local UI work (never against a real library)
+cd backend && uv run python -m scripts.seed_demo --count 260
+
+# Frontend: typecheck, unit tests, production build
+cd frontend && npm run typecheck && npm test && npm run build
+
+# Frontend dev server on :5173 (proxies /api to :8000)
+cd frontend && npm run dev
 
 # Docker
-docker compose build
+docker compose build && docker compose up
 ```
 
 ## Working Guidelines

@@ -164,7 +164,7 @@ Target runtime: single Docker container on modest home-server hardware (e.g., In
 | `folders` | `id`, `library_id` (FK), `parent_id` (FK self, nullable), `name`, `created_at` | Unique `(library_id, parent_id, name)` |
 | `book_assets` | `id`, `original_sha256` (UNIQUE), `original_filename`, `original_format`, `original_size_bytes`, `epub_ready`, `epub_size_bytes`, `cover_path`, `created_at` | Content-addressed files on disk |
 | `books` | `id`, `library_id` (FK), `asset_id` (FK), `folder_id` (FK, nullable), `title`, `author`, `series`, `series_index`, `language`, `isbn`, `published_year`, `description`, `notes`, `is_favorite`, `conversion_status`, `created_at`, `updated_at` | Unique `(library_id, asset_id)` |
-| `books_fts` | Virtual FTS5 table indexing `title`, `author`, `series`, `isbn`, `notes` | Synced via SQLite triggers or service layer |
+| `books_fts` | Virtual FTS5 table (`rowid` = `books.id`) indexing `title`, `author`, `series`, `isbn`, `original_filename`, `notes` | Synced by the service layer; text is diacritic-folded in Python (e.g. `ł`→`l`) before indexing and querying |
 | `kindle_targets` | `id`, `name`, `email`, `created_at` | Reusable across libraries |
 | `send_logs` | `id`, `book_id` (FK), `kindle_target_id` (FK), `sent_at`, `file_size_bytes`, `status`, `error_message` | Tracks all Send-to-Kindle attempts |
 | `jobs` | `id`, `type`, `asset_id` (FK, nullable), `book_id` (FK, nullable), `payload_json`, `status`, `progress`, `log_text`, `error_message`, `created_at`, `started_at`, `finished_at` | SQLite-backed worker queue (`convert`, `enrich`, `send`, `compress`) |
@@ -176,9 +176,9 @@ Target runtime: single Docker container on modest home-server hardware (e.g., In
 
 - **Health & Auth:** `GET /health`, `GET /auth/status`, `POST /auth/setup`, `POST /auth/login`, `POST /auth/logout`, `GET /auth/me`
 - **Libraries:** `GET /libraries`, `POST /libraries`, `PATCH /libraries/{id}`, `DELETE /libraries/{id}`
-- **Folders:** `GET /libraries/{id}/folders`, `POST /libraries/{id}/folders`, `PATCH /folders/{id}`, `DELETE /folders/{id}`
+- **Folders:** `GET /libraries/{id}/folders`, `POST /libraries/{id}/folders`, `PATCH /folders/{id}` (rename and/or move via `parent_id`), `DELETE /folders/{id}` (removes the subtree; books inside move up to the deleted folder's parent)
 - **Books:**
-  - `GET /libraries/{id}/books` (query: `folder_id`, `q`, `favorite`, `format`, `conversion_status`, `sort`, `order`, `page`, `limit`)
+  - `GET /libraries/{id}/books` (query: `folder_id`, `include_subfolders` (default true), `q`, `favorite`, `format` (repeatable), `language` (repeatable), `conversion_status`, `sent`, `sort`, `order`, `page`, `limit`)
   - `POST /libraries/{id}/books/upload` (multipart file upload + optional `folder_id`)
   - `GET /books/{id}`, `PATCH /books/{id}`, `DELETE /books/{id}`
   - `POST /libraries/{id}/books/bulk` (`book_ids`, `action`: `move` | `copy` | `favorite` | `unfavorite` | `send` | `delete`, plus action params such as `folder_id`, `target_library_id`, `kindle_target_id`)
