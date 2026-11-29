@@ -200,6 +200,14 @@ def cancel(session: Session, worker: Worker, job_id: int) -> Job:
     return job
 
 
+def cancel_queued(session: Session, job: Job, reason: str) -> None:
+    """Take a queued job out of the queue (in the caller's transaction)."""
+    job.status = JobStatus.cancelled
+    job.finished_at = utcnow()
+    job.cancel_requested = True
+    append_log(session, job.id, "queue", reason)
+
+
 def cancel_for_assets(session: Session, worker: Worker | None, asset_ids: Sequence[int]) -> None:
     """Stop queued/running jobs for assets that are about to be deleted.
 

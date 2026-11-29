@@ -13,6 +13,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.config import SUPPORTED_FORMATS
+from app.core.crypto import SecretBox
 from app.models import Book, BookAsset, Library, SendLog, utcnow
 from app.schemas import (
     AssetOut,
@@ -29,7 +30,7 @@ from app.schemas import (
     SortField,
     UploadResult,
 )
-from app.services import conversion, enrichment, search
+from app.services import conversion, enrichment, search, sending
 from app.services import folders as folder_service
 from app.services import jobs as job_service
 from app.services.errors import Conflict, Invalid, NotFound, NotImplementedYet
@@ -67,7 +68,7 @@ def _last_sent_subquery():  # type: ignore[no-untyped-def]
     )
 
 
-def to_out(book: Book, last_sent_at=None) -> BookOut:  # type: ignore[no-untyped-def]
+def to_out(book: Book, last_sent_at=None, sends=None) -> BookOut:  # type: ignore[no-untyped-def]
     return BookOut(
         id=book.id,
         library_id=book.library_id,
@@ -88,6 +89,8 @@ def to_out(book: Book, last_sent_at=None) -> BookOut:  # type: ignore[no-untyped
         created_at=book.created_at,
         updated_at=book.updated_at,
         last_sent_at=last_sent_at,
+        epub_size_bytes=book.asset.epub_size_bytes if book.asset.epub_ready else None,
+        sends=sends or [],
     )
 
 
@@ -111,7 +114,7 @@ def detail(session: Session, book_id: int) -> BookDetail:
         .where(Book.asset_id == book.asset_id, Book.id != book.id)
         .order_by(Library.name)
     ).all()
-    base = to_out(book, last_sent)
+    base = to_out(book, last_sent, sending.badges(session, [book.id]).get(book.id))
     return BookDetail(
         **base.model_dump(),
         description=book.description,
@@ -212,7 +215,8 @@ def list_books(session: Session, library_id: int, query: BookQuery) -> tuple[lis
 
     stmt = stmt.order_by(*order).offset((query.page - 1) * query.limit).limit(query.limit)
     rows = session.execute(stmt).all()
-    return [to_out(book, sent_at) for book, sent_at in rows], total
+    sends = sending.badges(session, [book.id for book, _ in rows])
+    return [to_out(book, sent_at, sends.get(book.id)) for book, sent_at in rows], total
 
 
 # --- Upload --------------------------------------------------------------------------------
@@ -431,6 +435,7 @@ def bulk(
     library_id: int,
     req: BulkRequest,
     worker: Worker | None = None,
+    box: SecretBox | None = None,
 ) -> BulkResponse:
     ids = list(dict.fromkeys(req.book_ids))
     books = list(
@@ -444,7 +449,26 @@ def bulk(
     resp = BulkResponse(action=req.action, affected=[])
     match req.action:
         case BulkAction.send:
-            raise NotImplementedYet("Send to Kindle arrives in a later milestone")
+            if worker is None or box is None:
+                raise NotImplementedYet("No background worker")
+            # Problems that apply to every book (no SMTP, no Kindle) fail the whole request.
+            sending.preflight_common(session, box, library_id, req.kindle_target_id)
+            for b in books:
+                try:
+                    with session.begin_nested():
+                        sending.enqueue_send(
+                            session,
+                            worker,
+                            box,
+                            b,
+                            req.kindle_target_id,
+                            compress_if_needed=req.compress_if_needed,
+                        )
+                except (Conflict, Invalid) as exc:
+                    resp.skipped.append(BulkSkip(book_id=b.id, reason=exc.message))
+                    continue
+                resp.affected.append(b.id)
+            session.commit()
         case BulkAction.convert:
             if worker is None:
                 raise NotImplementedYet("No background worker")

@@ -13,7 +13,7 @@ from app.core.config import Settings, get_settings
 from app.core.crypto import SecretBox, load_or_create_key
 from app.core.db import Database
 from app.core.migrate import upgrade_to_head
-from app.services import enrichment
+from app.services import enrichment, sending
 from app.services.conversion import JOB_TYPE, ConvertHandler
 from app.services.converter.llm import default_factory
 from app.services.errors import ServiceError
@@ -67,6 +67,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     for job_type in enrichment.JOB_TYPES:
         worker.register(job_type, enrich)
+    app.state.send_handler = sending.SendHandler(db, storage, settings, box)
+    worker.register(sending.SEND, app.state.send_handler)
     # Conversions embed the book's current metadata and cover into the new EPUB.
     app.state.convert_handler.embed_metadata = enrich.embed_into
 

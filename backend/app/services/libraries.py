@@ -2,7 +2,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.text import slugify
-from app.models import Book, Library
+from app.models import Book, KindleTarget, Library
 from app.schemas import LibraryCreate, LibraryOut, LibraryUpdate
 from app.services import books as book_service
 from app.services.errors import NotFound
@@ -63,7 +63,10 @@ def update(session: Session, library_id: int, data: LibraryUpdate) -> Library:
     if "inbox_path" in fields:
         lib.inbox_path = fields["inbox_path"] or None
     if "default_kindle_target_id" in fields:
-        lib.default_kindle_target_id = fields["default_kindle_target_id"]
+        target_id = fields["default_kindle_target_id"]
+        if target_id is not None and session.get(KindleTarget, target_id) is None:
+            raise NotFound("Kindle not found")
+        lib.default_kindle_target_id = target_id
     session.commit()
     return lib
 

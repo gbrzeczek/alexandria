@@ -136,12 +136,18 @@ class SendLog(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     book_id: Mapped[int] = mapped_column(ForeignKey("books.id", ondelete="CASCADE"), index=True)
     kindle_target_id: Mapped[int | None] = mapped_column(
-        ForeignKey("kindle_targets.id", ondelete="SET NULL")
+        ForeignKey("kindle_targets.id", ondelete="SET NULL"), index=True
     )
     sent_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
     file_size_bytes: Mapped[int | None] = mapped_column(BigInteger)
+    # ``sent`` or ``failed`` (SPEC §3.7).
     status: Mapped[str] = mapped_column(String(32))
     error_message: Mapped[str | None] = mapped_column(Text)
+    # The address it went to, kept when the target is renamed or removed later.
+    recipient: Mapped[str | None] = mapped_column(String(320))
+    # True when images were shrunk to fit under the size limit.
+    compressed: Mapped[bool] = mapped_column(Boolean, default=False)
+    job_id: Mapped[int | None] = mapped_column(ForeignKey("jobs.id", ondelete="SET NULL"))
 
 
 class Job(Base):

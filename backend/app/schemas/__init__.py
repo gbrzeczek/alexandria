@@ -1,5 +1,6 @@
 """Pydantic v2 request/response schemas for /api/v1."""
 
+import re
 from datetime import datetime
 from enum import StrEnum
 from typing import Any, Literal
@@ -90,6 +91,15 @@ class AssetOut(ORM):
     cover_source: str | None = None
 
 
+class SendBadge(BaseModel):
+    """The latest delivery attempt of a book to one Kindle."""
+
+    kindle_target_id: int | None
+    target_name: str | None
+    status: str
+    sent_at: datetime
+
+
 class BookOut(ORM):
     id: int
     library_id: int
@@ -111,6 +121,10 @@ class BookOut(ORM):
     created_at: datetime
     updated_at: datetime
     last_sent_at: datetime | None = None
+    # Size of ``book.epub`` (what Send to Kindle mails before any shrinking).
+    epub_size_bytes: int | None = None
+    # Latest attempt per Kindle, newest first.
+    sends: list[SendBadge] = []
 
 
 class LibraryRef(BaseModel):
@@ -189,6 +203,7 @@ class BulkRequest(BaseModel):
     target_library_id: int | None = None
     target_folder_id: int | None = None
     kindle_target_id: int | None = None
+    compress_if_needed: bool = False
 
 
 class BulkSkip(BaseModel):
@@ -303,6 +318,102 @@ class BookJobResponse(BaseModel):
     job: JobDetail | None = None
 
 
+# --- Kindle & delivery --------------------------------------------------------------------
+
+_EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
+def _email(value: str) -> str:
+    value = value.strip()
+    if not _EMAIL.match(value):
+        raise ValueError("Enter an email address such as name@kindle.com")
+    return value
+
+
+class KindleTargetCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+    email: str = Field(min_length=3, max_length=320)
+
+    @field_validator("name")
+    @classmethod
+    def _name(cls, v: str) -> str:
+        v = v.strip()
+        if not v:
+            raise ValueError("name must not be blank")
+        return v
+
+    @field_validator("email")
+    @classmethod
+    def _valid_email(cls, v: str) -> str:
+        return _email(v)
+
+
+class KindleTargetUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=200)
+    email: str | None = Field(default=None, min_length=3, max_length=320)
+
+    @field_validator("name")
+    @classmethod
+    def _name(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        v = v.strip()
+        if not v:
+            raise ValueError("name must not be blank")
+        return v
+
+    @field_validator("email")
+    @classmethod
+    def _valid_email(cls, v: str | None) -> str | None:
+        return None if v is None else _email(v)
+
+
+class SendLogOut(BaseModel):
+    id: int
+    book_id: int
+    book_title: str
+    library_id: int
+    kindle_target_id: int | None
+    # The target's current name, or ``None`` once it was removed (``recipient`` stays).
+    target_name: str | None
+    recipient: str | None
+    sent_at: datetime
+    file_size_bytes: int | None
+    status: str
+    error_message: str | None
+    compressed: bool = False
+    job_id: int | None = None
+
+
+class SendLogPage(BaseModel):
+    items: list[SendLogOut]
+    total: int
+
+
+class LibraryBrief(BaseModel):
+    id: int
+    name: str
+    slug: str
+
+
+class KindleTargetOut(BaseModel):
+    id: int
+    name: str
+    email: str
+    created_at: datetime
+    # Libraries using this target as their default.
+    default_for: list[LibraryBrief] = []
+    last_send: SendLogOut | None = None
+
+
+class SendRequest(BaseModel):
+    """``kindle_target_id`` falls back to the library's default Kindle."""
+
+    kindle_target_id: int | None = None
+    # Shrink images when the EPUB is over the size limit (the stored EPUB is untouched).
+    compress_if_needed: bool = False
+
+
 # --- Settings ------------------------------------------------------------------------------
 
 
@@ -325,9 +436,30 @@ class MetadataSettingsOut(BaseModel):
     ai_cleanup: bool = True
 
 
+SMTPSecurity = Literal["starttls", "ssl", "none"]
+
+
+class SMTPSettingsOut(BaseModel):
+    host: str | None = None
+    port: int | None = None
+    security: SMTPSecurity = "starttls"
+    username: str | None = None
+    from_email: str | None = None
+    password_set: bool = False
+    password_hint: str | None = None
+    configured: bool = False
+
+
+class KindleSettingsOut(BaseModel):
+    # Largest EPUB mailed as is (MB = 2^20 bytes); base64 makes the message about a third larger.
+    size_limit_mb: float = 20.0
+
+
 class SettingsOut(BaseModel):
     ai: AISettingsOut
     metadata: MetadataSettingsOut
+    smtp: SMTPSettingsOut = SMTPSettingsOut()
+    kindle: KindleSettingsOut = KindleSettingsOut()
 
 
 class AIProfilePatch(BaseModel):
@@ -359,6 +491,36 @@ class MetadataSettingsPatch(BaseModel):
     ai_cleanup: bool | None = None
 
 
+class SMTPSettingsPatch(BaseModel):
+    """Omit a field to keep it; send ``null`` or ``""`` to clear it."""
+
+    host: str | None = Field(default=None, max_length=255)
+    port: int | None = Field(default=None, ge=1, le=65535)
+    security: SMTPSecurity | None = None
+    username: str | None = Field(default=None, max_length=320)
+    password: str | None = Field(default=None, max_length=1000)
+    from_email: str | None = Field(default=None, max_length=320)
+
+    @field_validator("from_email")
+    @classmethod
+    def _from(cls, v: str | None) -> str | None:
+        return _email(v) if v and v.strip() else None
+
+    @field_validator("host")
+    @classmethod
+    def _host(cls, v: str | None) -> str | None:
+        v = (v or "").strip()
+        if v and ("://" in v or " " in v or "/" in v):
+            raise ValueError("Enter just the server name, such as smtp.gmail.com")
+        return v or None
+
+
+class KindleSettingsPatch(BaseModel):
+    size_limit_mb: float | None = Field(default=None, ge=1, le=200)
+
+
 class SettingsPatch(BaseModel):
     ai: AISettingsPatch | None = None
     metadata: MetadataSettingsPatch | None = None
+    smtp: SMTPSettingsPatch | None = None
+    kindle: KindleSettingsPatch | None = None

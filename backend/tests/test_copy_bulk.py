@@ -123,9 +123,3 @@ def test_bulk_move_rejects_foreign_folder(api: Api) -> None:
     fb = api.folder(b["id"], "Obca")
     mine = api.add_book(a["id"], "a.epub")
     assert api.bulk(a["id"], book_ids=[mine], action="move", folder_id=fb["id"]).status_code == 422
-
-
-def test_bulk_send_not_implemented(api: Api) -> None:
-    lib = api.library("A")
-    book = api.add_book(lib["id"], "a.epub")
-    assert api.bulk(lib["id"], book_ids=[book], action="send").status_code == 501

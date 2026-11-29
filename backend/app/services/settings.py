@@ -2,6 +2,8 @@
 
 AI profiles (SPEC §3.3): ``ai.text`` and ``ai.vision`` each hold ``{"base_url", "model"}``; the API
 key lives in a separate secret row (``ai.<kind>.api_key``) so it can be masked and rotated alone.
+SMTP (SPEC §3.7) works the same way: ``smtp`` holds host, port, security, username and from_email,
+the password lives in ``smtp.password``. ``kindle`` holds the attachment size limit.
 """
 
 import json
@@ -16,10 +18,14 @@ from app.schemas import (
     AIProfileOut,
     AIProfilePatch,
     AISettingsOut,
+    KindleSettingsOut,
+    KindleSettingsPatch,
     MetadataSettingsOut,
     MetadataSettingsPatch,
     SettingsOut,
     SettingsPatch,
+    SMTPSettingsOut,
+    SMTPSettingsPatch,
 )
 
 AIKind = Literal["text", "vision"]
@@ -117,12 +123,113 @@ def _patch_metadata(session: Session, patch: MetadataSettingsPatch) -> None:
     _put_json(session, "metadata", data)
 
 
+@dataclass(frozen=True)
+class SMTPConfig:
+    """Resolved SMTP transport. ``repr`` hides the password."""
+
+    host: str
+    port: int
+    security: str
+    username: str | None
+    password: str | None
+    from_email: str
+
+    def __repr__(self) -> str:
+        return (
+            f"SMTPConfig(host={self.host!r}, port={self.port!r}, security={self.security!r}, "
+            f"username={self.username!r}, from_email={self.from_email!r})"
+        )
+
+
+DEFAULT_PORTS = {"starttls": 587, "ssl": 465, "none": 25}
+
+
+def _smtp_from(data: dict[str, Any]) -> str | None:
+    return data.get("from_email") or (
+        data["username"] if "@" in (data.get("username") or "") else None
+    )
+
+
+def _smtp_out(session: Session, box: SecretBox) -> SMTPSettingsOut:
+    data = _get_json(session, "smtp", {}) or {}
+    try:
+        password = get_secret(session, box, "smtp.password")
+        hint = mask(password) if password else None
+    except SecretError:
+        password, hint = None, "Unreadable, enter it again"
+    security = data.get("security") or "starttls"
+    return SMTPSettingsOut(
+        host=data.get("host"),
+        port=data.get("port"),
+        security=security,
+        username=data.get("username"),
+        from_email=data.get("from_email"),
+        password_set=password is not None,
+        password_hint=hint,
+        configured=bool(data.get("host") and _smtp_from(data)),
+    )
+
+
+def _patch_smtp(session: Session, box: SecretBox, patch: SMTPSettingsPatch) -> None:
+    fields = patch.model_dump(exclude_unset=True)
+    data = dict(_get_json(session, "smtp", {}) or {})
+    for name in ("host", "port", "security", "username", "from_email"):
+        if name not in fields:
+            continue
+        value = fields[name]
+        if isinstance(value, str):
+            value = value.strip() or None
+        if value is None:
+            data.pop(name, None)
+        else:
+            data[name] = value
+    _put_json(session, "smtp", data)
+    if "password" in fields:
+        # Only surrounding whitespace is trimmed; inner spaces may belong to the password.
+        raw = fields["password"] or ""
+        set_secret(session, box, "smtp.password", raw.strip() or None)
+
+
+def smtp_config(session: Session, box: SecretBox) -> SMTPConfig | None:
+    """The usable SMTP transport, or ``None`` when it is not configured.
+
+    Raises ``SecretError`` when the stored password no longer decrypts.
+    """
+    data = _get_json(session, "smtp", {}) or {}
+    sender = _smtp_from(data)
+    if not (data.get("host") and sender):
+        return None
+    security = data.get("security") or "starttls"
+    return SMTPConfig(
+        host=data["host"],
+        port=int(data.get("port") or DEFAULT_PORTS.get(security, 587)),
+        security=security,
+        username=data.get("username"),
+        password=get_secret(session, box, "smtp.password"),
+        from_email=sender,
+    )
+
+
+def kindle_settings(session: Session) -> KindleSettingsOut:
+    data = _get_json(session, "kindle", {}) or {}
+    return KindleSettingsOut(size_limit_mb=float(data.get("size_limit_mb") or 20.0))
+
+
+def _patch_kindle(session: Session, patch: KindleSettingsPatch) -> None:
+    data = dict(_get_json(session, "kindle", {}) or {})
+    if patch.size_limit_mb is not None:
+        data["size_limit_mb"] = patch.size_limit_mb
+    _put_json(session, "kindle", data)
+
+
 def read(session: Session, box: SecretBox) -> SettingsOut:
     return SettingsOut(
         ai=AISettingsOut(
             text=_profile_out(session, box, "text"), vision=_profile_out(session, box, "vision")
         ),
         metadata=metadata_settings(session),
+        smtp=_smtp_out(session, box),
+        kindle=kindle_settings(session),
     )
 
 
@@ -149,6 +256,10 @@ def update(session: Session, box: SecretBox, patch: SettingsPatch) -> SettingsOu
             _patch_profile(session, box, "vision", patch.ai.vision)
     if patch.metadata is not None:
         _patch_metadata(session, patch.metadata)
+    if patch.smtp is not None:
+        _patch_smtp(session, box, patch.smtp)
+    if patch.kindle is not None:
+        _patch_kindle(session, patch.kindle)
     session.commit()
     return read(session, box)
 

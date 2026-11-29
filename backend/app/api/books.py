@@ -3,7 +3,7 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, File, Form, Query, Request, Response, UploadFile, status
 from fastapi.responses import FileResponse
 
-from app.api.deps import SessionDep, SettingsDep, StorageDep, WorkerDep
+from app.api.deps import SecretBoxDep, SessionDep, SettingsDep, StorageDep, WorkerDep
 from app.schemas import (
     BookDetail,
     BookJobResponse,
@@ -103,10 +103,15 @@ def upload_books(
 
 @router.post("/libraries/{library_id}/books/bulk", response_model=BulkResponse)
 def bulk_action(
-    library_id: int, req: BulkRequest, session: SessionDep, storage: StorageDep, worker: WorkerDep
+    library_id: int,
+    req: BulkRequest,
+    session: SessionDep,
+    storage: StorageDep,
+    worker: WorkerDep,
+    box: SecretBoxDep,
 ) -> BulkResponse:
     library_service.get(session, library_id)
-    resp = service.bulk(session, storage, library_id, req, worker)
+    resp = service.bulk(session, storage, library_id, req, worker, box)
     worker.wake()
     return resp
 
