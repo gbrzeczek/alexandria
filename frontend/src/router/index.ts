@@ -14,9 +14,12 @@ const router = createRouter({
       name: 'book',
       component: () => import('@/views/BookDetailView.vue'),
     },
+    { path: '/jobs', name: 'jobs', component: () => import('@/views/JobsView.vue') },
+    { path: '/settings', name: 'settings', component: () => import('@/views/SettingsView.vue') },
     { path: '/:pathMatch(.*)*', name: 'not-found', component: () => import('@/views/NotFoundView.vue') },
   ],
   scrollBehavior(to, from, saved) {
+    if (to.hash) return { el: to.hash, top: 24, behavior: 'smooth' }
     if (saved) {
       // Let the kept-alive view re-attach before restoring the position.
       return new Promise((resolve) => requestAnimationFrame(() => resolve(saved)))

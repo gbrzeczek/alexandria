@@ -10,7 +10,8 @@ export default defineConfig({
   },
   server: {
     port: 5173,
-    proxy: { '/api': 'http://127.0.0.1:8000' },
+    // ALEXANDRIA_API_URL points the dev proxy at another backend (e.g. a second checkout).
+    proxy: { '/api': process.env.ALEXANDRIA_API_URL ?? 'http://127.0.0.1:8000' },
   },
   test: {
     environment: 'node',

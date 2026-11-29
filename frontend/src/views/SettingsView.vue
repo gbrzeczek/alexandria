@@ -1,0 +1,277 @@
+<script setup lang="ts">
+import { computed, nextTick, onMounted, reactive, ref } from 'vue'
+import type { AIKind, AIProfile, AIProfilePatch } from '@/api'
+import InfoTip from '@/components/InfoTip.vue'
+import NavToggle from '@/components/NavToggle.vue'
+import { useSettingsStore } from '@/stores/settings'
+
+const settings = useSettingsStore()
+const error = ref<string | null>(null)
+const saveState = ref<'idle' | 'saving' | 'saved' | 'error'>('idle')
+
+interface Draft {
+  base_url: string
+  model: string
+  /** null: keep the stored key; '' with replacing: remove it. */
+  api_key: string | null
+  replacing: boolean
+}
+
+const drafts = reactive<Record<AIKind, Draft>>({
+  text: { base_url: '', model: '', api_key: null, replacing: false },
+  vision: { base_url: '', model: '', api_key: null, replacing: false },
+})
+
+function reset(kind: AIKind, profile: AIProfile) {
+  drafts[kind] = {
+    base_url: profile.base_url ?? '',
+    model: profile.model ?? '',
+    api_key: null,
+    replacing: !profile.api_key_set,
+  }
+}
+
+onMounted(async () => {
+  try {
+    const s = await settings.load(true)
+    reset('text', s.ai.text)
+    reset('vision', s.ai.vision)
+  } catch (e) {
+    error.value = (e as Error).message
+  }
+})
+
+const cards: { kind: AIKind; title: string; example: string; modelHint: string }[] = [
+  {
+    kind: 'text',
+    title: 'Text model',
+    example: 'deepseek-chat',
+    modelHint: 'Cleans text PDFs, finds chapters and writes agentic rescue scripts. A fast, cheap chat model is enough.',
+  },
+  {
+    kind: 'vision',
+    title: 'Vision model',
+    example: 'google/gemini-2.5-flash',
+    modelHint: 'Reads scanned PDF pages. Needs a model that accepts images.',
+  },
+]
+
+const URL_HINT =
+  'Any OpenAI-compatible endpoint. DeepSeek: https://api.deepseek.com · OpenRouter: https://openrouter.ai/api/v1 · Gemini: https://generativelanguage.googleapis.com/v1beta/openai · OpenAI: https://api.openai.com/v1'
+
+function profile(kind: AIKind): AIProfile | null {
+  return settings.data?.ai[kind] ?? null
+}
+
+function patchFor(kind: AIKind): AIProfilePatch | null {
+  const p = profile(kind)
+  const d = drafts[kind]
+  if (!p) return null
+  const patch: AIProfilePatch = {}
+  if (d.base_url.trim() !== (p.base_url ?? '')) patch.base_url = d.base_url.trim() || null
+  if (d.model.trim() !== (p.model ?? '')) patch.model = d.model.trim() || null
+  if (d.replacing && d.api_key !== null && (d.api_key.trim() || p.api_key_set)) {
+    patch.api_key = d.api_key.trim() || null
+  }
+  return Object.keys(patch).length ? patch : null
+}
+
+const dirty = computed(() => cards.some((c) => patchFor(c.kind) !== null))
+
+function status(kind: AIKind): { label: string; cls: string } {
+  const p = profile(kind)
+  if (!p?.configured) return { label: 'Not set', cls: 'text-ink-muted' }
+  return p.api_key_set
+    ? { label: 'Ready', cls: 'text-success' }
+    : { label: 'No API key', cls: 'text-ink-muted' }
+}
+
+const keyInputs = ref<Partial<Record<AIKind, HTMLInputElement | null>>>({})
+
+async function replaceKey(kind: AIKind) {
+  drafts[kind].replacing = true
+  drafts[kind].api_key = ''
+  await nextTick()
+  keyInputs.value[kind]?.focus()
+}
+
+function keepKey(kind: AIKind) {
+  drafts[kind].replacing = false
+  drafts[kind].api_key = null
+}
+
+async function save() {
+  const ai: Partial<Record<AIKind, AIProfilePatch>> = {}
+  for (const c of cards) {
+    const p = patchFor(c.kind)
+    if (p) ai[c.kind] = p
+  }
+  saveState.value = 'saving'
+  error.value = null
+  try {
+    const s = await settings.update({ ai })
+    reset('text', s.ai.text)
+    reset('vision', s.ai.vision)
+    saveState.value = 'saved'
+    setTimeout(() => saveState.value === 'saved' && (saveState.value = 'idle'), 1800)
+  } catch (e) {
+    error.value = (e as Error).message
+    saveState.value = 'error'
+  }
+}
+</script>
+
+<template>
+  <div class="px-14 pb-24 pt-7 max-md:px-4 max-md:pt-4">
+    <header class="flex items-end gap-3">
+      <NavToggle class="mb-1.5" />
+      <h1 class="page-title font-display flex-1 text-[40px] leading-[1.1] text-ink max-sm:text-[30px]">Settings</h1>
+    </header>
+
+    <div class="max-w-[920px]">
+      <p v-if="error && !settings.data" class="mt-10 text-[14px] text-danger">{{ error }}</p>
+
+      <form v-if="settings.data" id="ai" class="settings-section" @submit.prevent="save">
+        <div class="section-lead">
+          <h2 class="font-display text-[22px] font-normal">
+            AI models
+            <InfoTip
+              label="About AI models"
+              text="Any OpenAI-compatible provider, paid per use (DeepSeek, OpenRouter, Gemini, OpenAI…). Used only for PDFs. Keys are stored encrypted and never shown again."
+            />
+          </h2>
+        </div>
+
+        <div class="min-w-0 flex-[999_1_420px]">
+          <div class="grid grid-cols-[repeat(auto-fit,minmax(260px,1fr))] gap-4">
+            <fieldset v-for="card in cards" :key="card.kind" class="ai-card">
+              <legend class="sr-only">{{ card.title }}</legend>
+              <div class="flex items-baseline">
+                <span class="font-display flex-1 text-[18px]" aria-hidden="true">{{ card.title }}</span>
+                <span class="text-[12px]" :class="status(card.kind).cls">{{ status(card.kind).label }}</span>
+              </div>
+
+              <label class="flex flex-col gap-1">
+                <span class="label-caps flex items-center">
+                  Base URL
+                  <InfoTip :label="`About the ${card.title.toLowerCase()} base URL`" :text="URL_HINT" />
+                </span>
+                <input
+                  v-model="drafts[card.kind].base_url"
+                  type="url"
+                  inputmode="url"
+                  class="field text-[14px]"
+                  placeholder="https://api.deepseek.com"
+                  spellcheck="false"
+                  autocomplete="off"
+                />
+              </label>
+
+              <div class="flex flex-col gap-1">
+                <label :for="`key-${card.kind}`" class="label-caps">API key</label>
+                <div
+                  v-if="!drafts[card.kind].replacing && profile(card.kind)?.api_key_set"
+                  class="flex min-h-9 items-center gap-2.5 border-b-[0.5px] border-line-strong"
+                >
+                  <span :id="`key-${card.kind}`" class="flex-1 truncate text-[14px] tabular-nums text-ink-muted">
+                    {{ profile(card.kind)?.api_key_hint }}
+                  </span>
+                  <button type="button" class="link text-[15px]" @click="replaceKey(card.kind)">Replace</button>
+                </div>
+                <div v-else class="flex items-center gap-2.5">
+                  <input
+                    :id="`key-${card.kind}`"
+                    :ref="(el) => (keyInputs[card.kind] = el as HTMLInputElement | null)"
+                    v-model="drafts[card.kind].api_key"
+                    type="password"
+                    class="field flex-1 text-[14px]"
+                    :placeholder="profile(card.kind)?.api_key_set ? 'New key (empty removes it)' : 'sk-…'"
+                    autocomplete="off"
+                    spellcheck="false"
+                  />
+                  <button
+                    v-if="profile(card.kind)?.api_key_set"
+                    type="button"
+                    class="link text-[15px]"
+                    @click="keepKey(card.kind)"
+                  >
+                    Keep
+                  </button>
+                </div>
+              </div>
+
+              <label class="flex flex-col gap-1">
+                <span class="label-caps flex items-center">
+                  Model
+                  <InfoTip :label="`About the ${card.title.toLowerCase()}`" :text="card.modelHint" />
+                </span>
+                <input
+                  v-model="drafts[card.kind].model"
+                  class="field text-[14px]"
+                  :placeholder="card.example"
+                  spellcheck="false"
+                  autocomplete="off"
+                />
+              </label>
+            </fieldset>
+          </div>
+
+          <div class="mt-5 flex items-center gap-4">
+            <button type="submit" class="btn btn-primary" :disabled="!dirty || saveState === 'saving'">
+              Save changes
+            </button>
+            <span
+              class="text-[13px] transition-opacity duration-200"
+              :class="[
+                saveState === 'error' ? 'text-danger' : 'text-ink-muted',
+                saveState === 'saved' || saveState === 'error' ? 'opacity-100' : 'opacity-0',
+              ]"
+              aria-live="polite"
+            >
+              {{ saveState === 'error' ? error : 'Saved' }}
+            </span>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.page-title {
+  position: relative;
+  padding-bottom: 6px;
+}
+.page-title::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: 40px;
+  height: 1px;
+  background: var(--color-accent);
+}
+.settings-section {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 24px 48px;
+  margin-top: 40px;
+  padding-bottom: 36px;
+  border-bottom: 0.5px solid var(--color-line);
+}
+.section-lead {
+  flex: 1 1 200px;
+  max-width: 240px;
+}
+.ai-card {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+  margin: 0;
+  background: var(--color-ground-raised);
+  border: 0.5px solid var(--color-line);
+  border-radius: var(--radius-panel);
+  padding: 18px 20px 20px;
+}
+</style>

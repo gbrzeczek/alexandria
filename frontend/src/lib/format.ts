@@ -26,3 +26,51 @@ export function languageName(code: string | null): string | null {
 export function plural(n: number, one: string, many: string): string {
   return `${n} ${n === 1 ? one : many}`
 }
+
+/** `3:12`, `1:04:09` */
+export function formatDuration(seconds: number): string {
+  const s = Math.max(0, Math.round(seconds))
+  const h = Math.floor(s / 3600)
+  const m = Math.floor((s % 3600) / 60)
+  const ss = String(s % 60).padStart(2, '0')
+  return h ? `${h}:${String(m).padStart(2, '0')}:${ss}` : `${m}:${ss}`
+}
+
+const timeFormat = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit' })
+
+export function formatTime(iso: string): string {
+  return timeFormat.format(new Date(iso))
+}
+
+export function isToday(iso: string, now = new Date()): boolean {
+  const d = new Date(iso)
+  return (
+    d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate()
+  )
+}
+
+const JOB_TYPES: Record<string, string> = {
+  convert: 'Convert',
+  enrich: 'Find metadata',
+  send: 'Send',
+  compress: 'Compress',
+}
+
+export function jobTypeLabel(type: string): string {
+  return JOB_TYPES[type] ?? type
+}
+
+export const CONVERT_MODE_LABELS = {
+  auto: 'Automatic',
+  calibre: 'Calibre',
+  ai_structured: 'AI structured',
+  ai_agentic: 'Agentic rescue',
+} as const
+
+/** What a conversion will actually do for a format and requested mode. */
+export function resolvedMethod(format: string | null, mode: keyof typeof CONVERT_MODE_LABELS = 'auto'): string {
+  if (mode !== 'auto') return CONVERT_MODE_LABELS[mode]
+  if (format === 'epub') return 'Sanitize'
+  if (format === 'pdf') return 'AI structured'
+  return 'Calibre'
+}

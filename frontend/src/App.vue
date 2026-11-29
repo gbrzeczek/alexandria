@@ -3,10 +3,12 @@ import { TooltipProvider } from 'reka-ui'
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { RouterView, useRoute } from 'vue-router'
 import AppSidebar from '@/components/AppSidebar.vue'
+import { useJobsStore } from '@/stores/jobs'
 import { useLibrariesStore } from '@/stores/libraries'
 import { useUiStore } from '@/stores/ui'
 
 const libraries = useLibrariesStore()
+const jobs = useJobsStore()
 const ui = useUiStore()
 const route = useRoute()
 const error = ref<string | null>(null)
@@ -20,6 +22,7 @@ onMounted(() => window.addEventListener('keydown', onKey))
 onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
 
 onMounted(async () => {
+  jobs.start() // background conversions: sidebar count and live book statuses
   try {
     await libraries.load()
   } catch (e) {

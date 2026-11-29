@@ -22,6 +22,9 @@ export interface Folder {
 export type SortField = 'created_at' | 'title' | 'author' | 'published_year' | 'last_sent'
 export type SortOrder = 'asc' | 'desc'
 
+/** Mirrors the asset's conversion for every library holding it (backend services/conversion). */
+export type ConversionStatus = 'pending' | 'queued' | 'converting' | 'ready' | 'failed'
+
 export interface Book {
   id: number
   library_id: number
@@ -34,7 +37,7 @@ export interface Book {
   isbn: string | null
   published_year: number | null
   is_favorite: boolean
-  conversion_status: string
+  conversion_status: ConversionStatus
   format: string
   has_cover: boolean
   created_at: string
@@ -99,6 +102,7 @@ export interface BookQuery {
   favorite?: boolean
   format?: string[]
   language?: string[]
+  conversion_status?: ConversionStatus
   sent?: boolean
   sort?: SortField
   order?: SortOrder
@@ -114,7 +118,14 @@ export interface UploadResult {
   existing_book_id: number | null
 }
 
-export type BulkActionName = 'move' | 'copy' | 'favorite' | 'unfavorite' | 'send' | 'delete'
+export type BulkActionName =
+  | 'move'
+  | 'copy'
+  | 'favorite'
+  | 'unfavorite'
+  | 'send'
+  | 'convert'
+  | 'delete'
 
 export interface BulkRequest {
   book_ids: number[]
@@ -132,3 +143,75 @@ export interface BulkResponse {
 }
 
 export const SUPPORTED_FORMATS = ['epub', 'mobi', 'azw3', 'pdf', 'fb2', 'docx', 'rtf', 'txt'] as const
+
+// --- Jobs -----------------------------------------------------------------------------------
+
+export type JobStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled'
+export type JobType = 'convert' | 'enrich' | 'send' | 'compress'
+export type ConvertMode = 'auto' | 'calibre' | 'ai_structured' | 'ai_agentic'
+
+export interface Job {
+  id: number
+  type: JobType | string
+  status: JobStatus
+  progress: number
+  progress_message: string | null
+  error_message: string | null
+  payload: { mode?: ConvertMode; model?: string; time_limit_minutes?: number } & Record<string, unknown>
+  asset_id: number | null
+  book_id: number | null
+  book_ids: number[]
+  title: string | null
+  author: string | null
+  format: string | null
+  attempts: number
+  cancel_requested: boolean
+  created_at: string
+  started_at: string | null
+  finished_at: string | null
+}
+
+export interface JobDetail extends Job {
+  log_text: string
+}
+
+export interface JobPage {
+  items: Job[]
+  total: number
+  active: number
+}
+
+export interface ConvertRequest {
+  mode: ConvertMode
+  model?: string | null
+  time_limit_minutes?: number | null
+}
+
+// --- Settings -------------------------------------------------------------------------------
+
+export type AIKind = 'text' | 'vision'
+
+export interface AIProfile {
+  base_url: string | null
+  model: string | null
+  api_key_set: boolean
+  api_key_hint: string | null
+  configured: boolean
+}
+
+export interface AppSettings {
+  ai: Record<AIKind, AIProfile>
+}
+
+/** Omit a field to keep it; `null` or `''` clears it. */
+export interface AIProfilePatch {
+  base_url?: string | null
+  model?: string | null
+  api_key?: string | null
+}
+
+export interface SettingsPatch {
+  ai?: Partial<Record<AIKind, AIProfilePatch>>
+}
+
+export const CALIBRE_FORMATS = ['mobi', 'azw3', 'fb2', 'docx', 'rtf', 'txt'] as const

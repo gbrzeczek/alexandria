@@ -17,7 +17,7 @@ import {
   shallowRef,
   watch,
 } from 'vue'
-import type { Book } from '@/api'
+import type { Book, ConversionStatus } from '@/api'
 import type { Selection } from '@/composables/useSelection'
 import {
   computeLayout,
@@ -461,6 +461,14 @@ watch(
   },
 )
 
+// Covers without a usable EPUB get a quiet marker (top-left) and a line in the overlay.
+const STATUS_LABEL: Partial<Record<ConversionStatus, string>> = {
+  pending: 'Not converted yet',
+  queued: 'Waiting to convert',
+  converting: 'Converting…',
+  failed: 'Conversion failed',
+}
+
 defineExpose({ layout })
 </script>
 
@@ -513,7 +521,7 @@ defineExpose({ layout })
           height: `${rect.h}px`,
           transform: `translate3d(${rect.x}px, ${rect.y}px, 0)`,
         }"
-        :aria-label="`${book.title}${book.author ? `, ${book.author}` : ''}`"
+        :aria-label="`${book.title}${book.author ? `, ${book.author}` : ''}${STATUS_LABEL[book.conversion_status] ? `. ${STATUS_LABEL[book.conversion_status]}` : ''}`"
         :aria-selected="selection.active.value ? selection.has(book.id) : undefined"
         @click="onCoverClick($event, book)"
         @keydown="onCoverKeydown($event, book)"
@@ -539,6 +547,12 @@ defineExpose({ layout })
               <div v-if="book.author" class="mt-0.5 truncate text-[11px] text-on-accent/75">
                 {{ book.author }}
               </div>
+              <div
+                v-if="STATUS_LABEL[book.conversion_status]"
+                class="font-display mt-1 truncate text-[12px] italic text-on-accent/80"
+              >
+                {{ STATUS_LABEL[book.conversion_status] }}
+              </div>
             </div>
             <button
               type="button"
@@ -550,6 +564,12 @@ defineExpose({ layout })
               <AppIcon name="heart" :size="16" :filled="book.is_favorite" />
             </button>
           </div>
+          <span
+            v-if="STATUS_LABEL[book.conversion_status]"
+            class="conv-mark"
+            :class="`is-${book.conversion_status}`"
+            aria-hidden="true"
+          />
           <span v-if="book.is_favorite" class="fav-mark" aria-hidden="true">
             <AppIcon name="heart" :size="11" filled />
           </span>
@@ -679,6 +699,51 @@ defineExpose({ layout })
   opacity: 1;
 }
 
+/* Conversion marker: a small dot on a smoked disc, top-left. Pulses (opacity only) while converting. */
+.conv-mark {
+  position: absolute;
+  left: 7px;
+  top: 7px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: rgb(31 27 22 / 0.45);
+  pointer-events: none;
+}
+.conv-mark::after {
+  content: '';
+  position: absolute;
+  inset: 5px;
+  border-radius: 50%;
+  border: 1.2px solid rgb(251 245 236 / 0.9);
+}
+.conv-mark.is-converting::after {
+  background: var(--color-on-accent);
+  animation: conv-pulse 1.4s var(--ease-calm) infinite alternate;
+}
+.conv-mark.is-failed {
+  background: rgb(31 27 22 / 0.55);
+}
+.conv-mark.is-failed::after {
+  inset: 4px;
+  border: 0;
+  background: #e0644f;
+}
+@keyframes conv-pulse {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0.35;
+  }
+}
+.cover:hover .conv-mark,
+.cover.is-revealed .conv-mark {
+  opacity: 0;
+}
+.conv-mark {
+  transition: opacity var(--duration-hover) var(--ease-calm);
+}
 .fav-mark {
   position: absolute;
   left: 7px;

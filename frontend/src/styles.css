@@ -253,6 +253,13 @@
   .link:hover {
     color: var(--color-accent-hover);
   }
+  .link:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+  .link:disabled::after {
+    transform: scaleX(0);
+  }
 
   .field {
     width: 100%;

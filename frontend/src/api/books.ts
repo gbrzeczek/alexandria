@@ -7,6 +7,8 @@ import type {
   BookUpdate,
   BulkRequest,
   BulkResponse,
+  ConvertRequest,
+  JobDetail,
   UploadResult,
 } from './types'
 
@@ -56,6 +58,10 @@ export const booksApi = {
     return result
   },
 
+  convert: (id: number, body: ConvertRequest) =>
+    request<JobDetail>('POST', `/books/${id}/convert`, { body }),
+
+  epubUrl: (id: number) => `${API_BASE}/books/${id}/files/epub`,
   originalUrl: (id: number) => `${API_BASE}/books/${id}/files/original`,
   coverUrl: (id: number) => `${API_BASE}/books/${id}/files/cover`,
 }

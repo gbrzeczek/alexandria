@@ -1,5 +1,7 @@
 export * from './books'
 export * from './client'
 export * from './folders'
+export * from './jobs'
 export * from './libraries'
+export * from './settings'
 export * from './types'

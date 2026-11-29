@@ -2,6 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { buildTree, useFoldersStore, type FolderNode } from '@/stores/folders'
+import { useJobsStore } from '@/stores/jobs'
 import { useLibrariesStore } from '@/stores/libraries'
 import { readPref, writePref } from '@/lib/storage'
 import AppIcon from './AppIcon.vue'
@@ -15,8 +16,10 @@ const route = useRoute()
 const router = useRouter()
 const libraries = useLibrariesStore()
 const folders = useFoldersStore()
+const jobs = useJobsStore()
 
-const library = computed(() => libraries.active)
+// Global pages opened directly (Jobs, Settings) fall back to the first library.
+const library = computed(() => libraries.active ?? libraries.items[0] ?? null)
 const tree = computed(() => (library.value ? buildTree(folders.list(library.value.id)) : []))
 const activeFolderId = computed(() =>
   route.name === 'folder' ? Number(route.params.folderId) : null,
@@ -156,6 +159,13 @@ function deleteFolder(node: FolderNode) {
   }
 }
 
+const isJobs = computed(() => route.name === 'jobs')
+// Global pages (Jobs, Settings) keep the last library in the sidebar but don't mark it current.
+const inLibrary = computed(() => !['jobs', 'settings'].includes(String(route.name)))
+const isSettings = computed(() => route.name === 'settings')
+const jobsLabel = computed(() =>
+  jobs.active ? `Jobs, ${jobs.active} ${jobs.active === 1 ? 'job' : 'jobs'} queued or running` : 'Jobs',
+)
 const isLibraryRoot = computed(() => route.name === 'library')
 const isFavorites = computed(() => route.name === 'favorites')
 </script>
@@ -192,6 +202,20 @@ const isFavorites = computed(() => route.name === 'favorites')
         </RouterLink>
       </div>
     </template>
+    <div class="nav-row">
+      <span class="nav-dot" :class="{ 'is-active': isJobs }" />
+      <RouterLink
+        :to="{ name: 'jobs' }"
+        class="nav-link flex flex-1 items-baseline gap-1.5"
+        :class="{ 'is-active': isJobs }"
+        :aria-label="jobsLabel"
+      >
+        Jobs
+        <Transition name="count">
+          <span v-if="jobs.active" class="jobs-count" aria-hidden="true">· {{ jobs.active }}</span>
+        </Transition>
+      </RouterLink>
+    </div>
 
     <div class="group mt-7 mb-1 flex items-center">
       <span class="label-caps flex-1">Libraries</span>
@@ -202,11 +226,11 @@ const isFavorites = computed(() => route.name === 'favorites')
       </HintTip>
     </div>
     <div v-for="lib in libraries.items" :key="lib.id" class="nav-row group">
-      <span class="nav-dot" :class="{ 'is-active': library?.id === lib.id }" />
+      <span class="nav-dot" :class="{ 'is-active': inLibrary && library?.id === lib.id }" />
       <RouterLink
         :to="{ name: 'library', params: { slug: lib.slug } }"
         class="nav-link min-w-0 flex-1 truncate"
-        :class="{ 'is-active': library?.id === lib.id }"
+        :class="{ 'is-active': inLibrary && library?.id === lib.id }"
       >
         {{ lib.name }}
       </RouterLink>
@@ -240,6 +264,14 @@ const isFavorites = computed(() => route.name === 'favorites')
         @remove="deleteFolder"
       />
     </template>
+
+    <div class="min-h-6 flex-1" />
+    <div class="nav-row">
+      <span class="nav-dot" :class="{ 'is-active': isSettings }" />
+      <RouterLink :to="{ name: 'settings' }" class="nav-link flex-1" :class="{ 'is-active': isSettings }">
+        Settings
+      </RouterLink>
+    </div>
 
     <PromptDialog
       v-model:open="prompt.open"
@@ -286,6 +318,21 @@ const isFavorites = computed(() => route.name === 'favorites')
     transform: none;
     transition-duration: 240ms;
   }
+}
+.jobs-count {
+  font-size: 12px;
+  color: var(--color-accent);
+  font-variant-numeric: tabular-nums;
+}
+.count-enter-active {
+  transition: opacity 160ms var(--ease-calm);
+}
+.count-leave-active {
+  transition: opacity 120ms var(--ease-calm);
+}
+.count-enter-from,
+.count-leave-to {
+  opacity: 0;
 }
 .add-btn {
   display: flex;

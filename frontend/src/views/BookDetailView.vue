@@ -7,12 +7,13 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from 'reka-ui'
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
-import { booksApi, type BookDetail, type BookUpdate } from '@/api'
+import { booksApi, type BookDetail, type BookUpdate, type ConvertMode } from '@/api'
 import AppIcon from '@/components/AppIcon.vue'
 import BookCover from '@/components/BookCover.vue'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
+import ConvertDialog from '@/components/ConvertDialog.vue'
 import HintTip from '@/components/HintTip.vue'
 import InfoTip from '@/components/InfoTip.vue'
 import MoveCopyDialog, { type MoveCopyMode } from '@/components/MoveCopyDialog.vue'
@@ -20,6 +21,7 @@ import NavToggle from '@/components/NavToggle.vue'
 import { formatBytes, formatDate, languageName } from '@/lib/format'
 import { useBooksStore } from '@/stores/books'
 import { useFoldersStore } from '@/stores/folders'
+import { isActive, useJobsStore } from '@/stores/jobs'
 import { useLibrariesStore } from '@/stores/libraries'
 
 const route = useRoute()
@@ -27,6 +29,7 @@ const router = useRouter()
 const books = useBooksStore()
 const libraries = useLibrariesStore()
 const folders = useFoldersStore()
+const jobs = useJobsStore()
 
 const id = computed(() => Number(route.params.id))
 const error = ref<string | null>(null)
@@ -71,6 +74,64 @@ const metaLine = computed(() => {
     d.asset.epub_ready ? 'EPUB ready' : null,
   ].filter((x): x is string => !!x)
 })
+
+// --- Conversion --------------------------------------------------------------------------------
+
+const job = computed(() => jobs.latestForBook(id.value))
+const converting = computed(() => {
+  const s = summary.value?.conversion_status
+  return s === 'queued' || s === 'converting' || (job.value ? isActive(job.value) : false)
+})
+
+// Poll fast while this book converts, so progress moves live.
+let releaseFast: (() => void) | null = null
+watch(
+  converting,
+  (on) => {
+    if (on && !releaseFast) releaseFast = jobs.watchFast()
+    else if (!on && releaseFast) {
+      releaseFast()
+      releaseFast = null
+    }
+  },
+  { immediate: true },
+)
+onBeforeUnmount(() => releaseFast?.())
+
+const epubState = computed(() => {
+  const d = detail.value
+  if (!d) return null
+  const j = job.value
+  const status = d.conversion_status
+  if (j?.status === 'running' || status === 'converting') {
+    return {
+      kind: 'converting' as const,
+      right: `${Math.round((j?.progress ?? 0) * 100)}%`,
+      line: j?.progress_message ?? 'Converting',
+    }
+  }
+  if (j?.status === 'queued' || status === 'queued') {
+    return { kind: 'queued' as const, right: 'Queued', line: 'Waiting in the queue' }
+  }
+  if (status === 'failed' && !d.asset.epub_ready) {
+    return {
+      kind: 'failed' as const,
+      right: 'Failed',
+      line: j?.status === 'failed' ? (j.error_message ?? 'Conversion failed') : 'Conversion failed',
+    }
+  }
+  if (d.asset.epub_ready) {
+    const lastFailed = j?.status === 'failed' ? j.error_message : null
+    return {
+      kind: 'ready' as const,
+      right: d.asset.epub_size_bytes ? formatBytes(d.asset.epub_size_bytes) : 'Ready',
+      line: lastFailed ? `Ready; the last reconversion failed: ${lastFailed}` : 'Ready',
+    }
+  }
+  return { kind: 'pending' as const, right: 'Not yet', line: 'Not converted yet' }
+})
+
+const convertOpen = ref(false)
 
 // --- Editing -----------------------------------------------------------------------------------
 
@@ -304,6 +365,12 @@ function back() {
                   >
                     Copy to library…
                   </DropdownMenuItem>
+                  <DropdownMenuItem class="menu-item" :disabled="converting || !detail" @select="convertOpen = true">
+                    Reconvert…
+                  </DropdownMenuItem>
+                  <DropdownMenuItem v-if="detail?.asset.epub_ready" as-child class="menu-item">
+                    <a :href="booksApi.epubUrl(summary.id)" download>Download EPUB</a>
+                  </DropdownMenuItem>
                   <DropdownMenuItem as-child class="menu-item">
                     <a :href="booksApi.originalUrl(summary.id)" download>Download original</a>
                   </DropdownMenuItem>
@@ -346,23 +413,58 @@ function back() {
               />
             </div>
           </div>
-          <div>
+          <div v-if="epubState">
             <div class="flex justify-between gap-3">
               <span>EPUB</span>
-              <span class="text-ink-muted">
-                {{ detail.asset.epub_ready && detail.asset.epub_size_bytes ? formatBytes(detail.asset.epub_size_bytes) : 'Not yet' }}
+              <span class="tabular-nums" :class="epubState.kind === 'failed' ? 'text-danger' : 'text-ink-muted'">
+                {{ epubState.right }}
               </span>
             </div>
-            <div class="mt-0.5 flex items-center text-[12px] text-ink-muted">
-              {{ detail.asset.epub_ready ? 'Ready' : 'Waiting for conversion' }}
+            <div
+              v-if="epubState.kind === 'converting'"
+              class="epub-progress mt-1.5"
+              role="progressbar"
+              :aria-valuenow="Math.round((job?.progress ?? 0) * 100)"
+              aria-valuemin="0"
+              aria-valuemax="100"
+              aria-label="Conversion progress"
+            >
+              <div class="epub-progress-fill" :style="{ transform: `scaleX(${job?.progress ?? 0})` }" />
+            </div>
+            <div
+              class="mt-0.5 flex items-center text-[12px]"
+              :class="epubState.kind === 'failed' ? 'text-danger' : 'text-ink-muted'"
+              aria-live="polite"
+            >
+              <span class="min-w-0" :class="{ truncate: epubState.kind === 'converting' }">{{ epubState.line }}</span>
               <InfoTip
-                v-if="!detail.asset.epub_ready"
+                v-if="epubState.kind === 'ready'"
+                label="About the EPUB"
+                text="Made from the original and cleaned for Kindle: UTF-8 throughout, a checked table of contents and structure."
+              />
+              <InfoTip
+                v-else-if="epubState.kind === 'pending' || epubState.kind === 'queued'"
                 label="About conversion"
-                text="EPUB conversion and the UTF-8/Kindle sanitizer arrive in the next version. The original is kept as is."
+                :text="`Conversion runs in the background (${detail.asset.original_format === 'pdf' ? 'AI structured' : detail.asset.original_format === 'epub' ? 'UTF-8 and Kindle clean-up' : 'Calibre'}). The original is kept as is.`"
               />
             </div>
           </div>
-          <a class="link self-start text-[15px]" :href="booksApi.originalUrl(detail.id)" download>Download original</a>
+          <div class="flex flex-wrap items-center gap-x-5 gap-y-1.5">
+            <a v-if="detail.asset.epub_ready" class="link text-[15px]" :href="booksApi.epubUrl(detail.id)" download>
+              Download EPUB
+            </a>
+            <button type="button" class="link text-[15px]" :disabled="converting" @click="convertOpen = true">
+              Reconvert…
+            </button>
+            <RouterLink
+              v-if="job && (converting || epubState?.kind === 'failed')"
+              :to="{ name: 'jobs' }"
+              class="link text-[15px]"
+            >
+              {{ converting ? 'View progress' : 'View log' }}
+            </RouterLink>
+            <a class="link text-[15px]" :href="booksApi.originalUrl(detail.id)" download>Download original</a>
+          </div>
         </div>
       </section>
 
@@ -424,6 +526,11 @@ function back() {
         :initial-mode="moveCopy.mode"
         @done="afterMoveCopy"
       />
+      <ConvertDialog
+        v-model:open="convertOpen"
+        :book="detail"
+        :initial-mode="(job?.payload.mode as ConvertMode | undefined) ?? 'auto'"
+      />
       <ConfirmDialog
         v-model:open="confirmDelete"
         :title="`Delete ${detail.title}?`"
@@ -451,5 +558,18 @@ function back() {
 }
 .author {
   border-bottom: 0.5px solid var(--color-accent);
+}
+.epub-progress {
+  position: relative;
+  height: 2px;
+  overflow: hidden;
+  background: var(--color-line);
+}
+.epub-progress-fill {
+  position: absolute;
+  inset: 0;
+  background: var(--color-accent);
+  transform-origin: left center;
+  transition: transform 240ms var(--ease-calm);
 }
 </style>
