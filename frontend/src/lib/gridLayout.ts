@@ -53,7 +53,8 @@ export const DEFAULT_LAYOUT: Omit<LayoutOptions, 'width'> = {
   minCoverWidth: 148,
   columnGap: 28,
   rowGap: 32,
-  headerHeight: 64,
+  // The sticky header is 64px tall; 8px more keeps the selection ring and hover lift clear of it.
+  headerHeight: 72,
   aspect: 1.5,
 }
 

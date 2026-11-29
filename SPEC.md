@@ -99,7 +99,7 @@ Target runtime: single Docker container on modest home-server hardware (e.g., In
 - **Sorting:** Date added (`created_at`), title, author, publication year, and last sent date.
 - **Grouping (optional view setting):** Group the grid by date added into sections (Today, This week, then one section per month, e.g. "November 2026"). Only available when sorting by date added; grouping is computed client-side from `created_at` in the operator's local time zone, and section headers stay sticky while scrolling.
 - **Multi-selection:** Books are selectable for bulk actions:
-  - Shift+drag anywhere on the grid draws a marquee (a Shift+press that doesn't move past 4px is treated as Shift+click); every cover it touches is selected live as the marquee moves (hit-testing against cached cover rects, updated once per animation frame), and the grid auto-scrolls when dragging near the top/bottom edge.
+  - Dragging from the empty space between covers, or Shift+drag anywhere on the grid, draws a marquee (Cmd/Ctrl adds to the current selection) (a Shift+press that doesn't move past 4px is treated as Shift+click); every cover it touches is selected live as the marquee moves (hit-testing against cached cover rects, updated once per animation frame), and the grid auto-scrolls when dragging near the top/bottom edge.
   - Selected covers return to full color with an oxblood ring and a check badge; once anything is selected, the other covers show empty check circles. When grouped by date, each section header offers "Select" for that section.
   - Cmd/Ctrl+click toggles one book, Shift+click selects a range, Cmd/Ctrl+A selects all visible books, Esc clears.
   - Shift+Cmd/Ctrl+drag adds to the existing selection instead of replacing it.

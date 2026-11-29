@@ -2,7 +2,7 @@
 /**
  * Cover grid. Layout is computed in JS (see lib/gridLayout), which lets us
  *  - virtualize rows beyond ~200 covers,
- *  - hit-test the Shift+drag marquee against cached rects once per animation frame,
+ *  - hit-test the drag marquee (from the gaps, or Shift+drag anywhere) against cached rects once per animation frame,
  *  - keep native CSS sticky section headers (one <section> per date group).
  * Only transform and opacity animate.
  */
@@ -322,7 +322,7 @@ function onKeydown(e: KeyboardEvent) {
   }
 }
 
-// --- Selection: Shift+drag marquee ---------------------------------------------------------
+// --- Selection: drag marquee (plain drag from the gaps, Shift+drag from anywhere) ---------------------------------------------------------
 
 interface Drag {
   pointerId: number
@@ -352,10 +352,13 @@ function onPointerDown(e: PointerEvent) {
     startLongPress(e)
     return
   }
-  if (e.button !== 0 || !e.shiftKey || !root.value) return
-  e.preventDefault() // no text selection / link drag
+  if (e.button !== 0 || !root.value) return
+  const target = e.target as HTMLElement
+  const coverEl = target.closest<HTMLElement>('[data-cover]')
+  // Shift+drag starts anywhere; a plain drag starts in the gaps between covers.
+  if (!e.shiftKey && (coverEl || target.closest('header, button, a, input, select'))) return
+  if (e.shiftKey) e.preventDefault() // no text selection / link drag
   const p = gridPoint(e.clientX, e.clientY)
-  const coverEl = (e.target as HTMLElement).closest<HTMLElement>('[data-cover]')
   const additive = e.metaKey || e.ctrlKey
   drag = {
     pointerId: e.pointerId,
@@ -412,10 +415,13 @@ function onPointerUp(e: PointerEvent) {
   if (!drag || e.pointerId !== drag.pointerId) return
   const d = drag
   stopMarquee()
-  suppressClick = true
-  // The click event (if any) fires right after pointerup; clear the flag if it doesn't.
-  setTimeout(() => (suppressClick = false), 0)
-  if (!d.active && d.downBookId !== null) props.selection.range(d.downBookId, d.additive)
+  if (d.active) {
+    // The click event (if any) fires right after pointerup; clear the flag if it doesn't.
+    suppressClick = true
+    setTimeout(() => (suppressClick = false), 0)
+  } else if (d.downBookId !== null) {
+    props.selection.range(d.downBookId, d.additive)
+  }
 }
 
 function stopMarquee() {
@@ -669,6 +675,9 @@ defineExpose({ layout })
   background: linear-gradient(to top, rgb(31 27 22 / 0.92) 55%, rgb(31 27 22 / 0));
   transform: translateY(101%);
   opacity: 0;
+  /* Hidden, it hangs below the cover: it must not catch the pointer, or hovering just below a
+     cover would reveal it, slide it away from the pointer and loop. */
+  pointer-events: none;
   transition:
     transform 140ms var(--ease-calm),
     opacity 120ms var(--ease-calm);
@@ -679,12 +688,14 @@ defineExpose({ layout })
 .cover.is-revealed .cover-overlay {
   transform: translateY(0);
   opacity: 1;
+  pointer-events: auto;
   transition-duration: 200ms, 160ms;
 }
 .cover-grid.is-marquee .cover-overlay,
 .cover-grid.is-selecting .cover-overlay {
   transform: translateY(101%);
   opacity: 0;
+  pointer-events: none;
 }
 .cover-grid.is-marquee .cover-lift {
   transform: none;
@@ -717,6 +728,7 @@ defineExpose({ layout })
   .cover-grid.is-selecting .cover-overlay {
     transform: none;
     opacity: 1;
+    pointer-events: auto;
     padding: 34px 8px 7px 9px;
     background: linear-gradient(
       to top,
