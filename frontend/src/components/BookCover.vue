@@ -1,7 +1,9 @@
 <script setup lang="ts">
 // A cover in two stacked copies: an oxblood-duotone base (static CSS filter) and a full-colour
 // copy on top whose opacity the parent animates. `filter` itself is never animated (§3.9).
-import { computed } from 'vue'
+// While a real cover loads, each layer shows its dominant colour (inside the duotone filter, so
+// the hue does not jump) and the image fades in with opacity only.
+import { computed, ref, watch } from 'vue'
 import { booksApi } from '@/api'
 import { placeholderFor } from '@/lib/placeholder'
 
@@ -11,28 +13,65 @@ const props = withDefaults(
     title: string
     author: string | null
     hasCover?: boolean
+    coverVersion?: string | null
+    coverColor?: string | null
     /** 'duotone': parent controls the colour layer; 'color': always full colour. */
     mode?: 'duotone' | 'color'
+    /** Eager for the book page's large cover, lazy in the grid. */
+    loading?: 'lazy' | 'eager'
   }>(),
-  { hasCover: false, mode: 'duotone' },
+  { hasCover: false, coverVersion: null, coverColor: null, mode: 'duotone', loading: 'lazy' },
 )
 
 const style = computed(() => placeholderFor(`${props.title}\u0000${props.author ?? ''}`))
-const src = computed(() => (props.hasCover ? booksApi.coverUrl(props.bookId) : null))
+const failed = ref(false)
+const loaded = ref(false)
+// Images straight from the browser cache appear at once; only real loads fade in.
+const instant = ref(false)
+let startedAt = performance.now()
+const src = computed(() =>
+  props.hasCover && !failed.value ? booksApi.coverUrl(props.bookId, props.coverVersion) : null,
+)
+watch(src, () => {
+  loaded.value = false
+  instant.value = false
+  startedAt = performance.now()
+})
+watch(
+  () => props.coverVersion,
+  () => (failed.value = false),
+)
+
+function onLoad() {
+  if (!loaded.value && performance.now() - startedAt < 60) instant.value = true
+  loaded.value = true
+}
 </script>
 
 <template>
-  <div class="cover-art" :style="{ backgroundColor: style.background }" aria-hidden="true">
+  <div
+    class="cover-art"
+    :style="{ backgroundColor: src ? (coverColor ?? style.background) : style.background }"
+    aria-hidden="true"
+  >
     <template v-for="layer in mode === 'color' ? ['color'] : ['duo', 'color']" :key="layer">
-      <div class="cover-layer" :class="layer === 'duo' ? 'cover-duo' : 'cover-color'">
+      <div
+        class="cover-layer"
+        :class="layer === 'duo' ? 'cover-duo' : 'cover-color'"
+        :style="src ? { backgroundColor: coverColor ?? style.background } : undefined"
+      >
         <img
           v-if="src"
+          :key="src"
           :src="src"
           alt=""
-          loading="lazy"
+          :loading="loading"
           decoding="async"
           draggable="false"
-          class="h-full w-full object-cover"
+          class="cover-img h-full w-full object-cover"
+          :class="{ 'is-loaded': loaded, 'no-fade': instant }"
+          @load="onLoad"
+          @error="failed = true"
         />
         <div
           v-else
@@ -67,6 +106,21 @@ const src = computed(() => (props.hasCover ? booksApi.coverUrl(props.bookId) : n
 }
 .cover-duo {
   filter: var(--cover-duotone);
+}
+.cover-img {
+  opacity: 0;
+  transition: opacity 240ms var(--ease-calm);
+}
+.cover-img.is-loaded {
+  opacity: 1;
+}
+.cover-img.no-fade {
+  transition: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .cover-img {
+    transition: none;
+  }
 }
 .cover-duo + .cover-color {
   opacity: var(--cover-color-opacity, 0);

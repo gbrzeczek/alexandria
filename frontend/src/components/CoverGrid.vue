@@ -538,6 +538,8 @@ defineExpose({ layout })
             :title="book.title"
             :author="book.author"
             :has-cover="book.has_cover"
+            :cover-version="book.cover_version"
+            :cover-color="book.cover_color"
           />
           <div class="cover-overlay" aria-hidden="true">
             <div class="min-w-0 flex-1">

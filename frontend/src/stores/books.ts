@@ -11,6 +11,38 @@ export interface Filters {
 
 export const emptyFilters = (): Filters => ({ formats: [], languages: [], sent: null })
 
+/** The grid-card fields of a book detail (to refresh the grid after a change elsewhere). */
+export function summaryOf(d: BookDetail): Partial<Book> {
+  const {
+    title,
+    author,
+    series,
+    series_index,
+    language,
+    isbn,
+    published_year,
+    has_cover,
+    cover_color,
+    cover_version,
+    conversion_status,
+    updated_at,
+  } = d
+  return {
+    title,
+    author,
+    series,
+    series_index,
+    language,
+    isbn,
+    published_year,
+    has_cover,
+    cover_color,
+    cover_version,
+    conversion_status,
+    updated_at,
+  }
+}
+
 /** The books grid for the active view, plus a small cache of book details. */
 export const useBooksStore = defineStore('books', () => {
   const items = shallowRef<Book[]>([])
@@ -70,6 +102,12 @@ export const useBooksStore = defineStore('books', () => {
     const next = new Map(details.value)
     next.set(d.id, d)
     details.value = next
+  }
+
+  /** A fresh detail from the server: cache it and update the book's grid card. */
+  function applyDetail(d: BookDetail) {
+    cacheDetail(d)
+    if (byId.value.has(d.id)) items.value = items.value.map((b) => (b.id === d.id ? { ...b, ...summaryOf(d) } : b))
   }
 
   const inflight = new Map<number, Promise<BookDetail>>()
@@ -141,6 +179,7 @@ export const useBooksStore = defineStore('books', () => {
     patchLocal,
     removeLocal,
     cacheDetail,
+    applyDetail,
     fetchDetail,
     prefetch,
     setFavorite,

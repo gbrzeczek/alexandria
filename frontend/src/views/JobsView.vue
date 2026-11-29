@@ -74,11 +74,25 @@ function toggleLog(id: number) {
 // --- Labels --------------------------------------------------------------------------------
 
 function method(job: Job): string {
+  if (job.type === 'enrich') {
+    const p = job.payload
+    if (p.query) return `Search “${String(p.query)}”`
+    if (p.lookup === false) return 'From the file'
+    return p.auto_apply ? 'Lookup, sure matches applied' : 'Lookup'
+  }
+  if (job.type === 'cover') {
+    try {
+      return `From ${new URL(String(job.payload.url)).hostname}`
+    } catch {
+      return 'From a link'
+    }
+  }
+  if (job.type === 'writeback') return 'Metadata into book.epub'
   return resolvedMethod(job.format, (job.payload.mode as ConvertMode | undefined) ?? 'auto')
 }
 
 function meta(job: Job): string {
-  if (job.type !== 'convert') return ''
+  if (job.type !== 'convert') return method(job)
   const parts = [`${(job.format ?? '').toUpperCase()} → EPUB`, method(job)]
   if (job.payload.model) parts.push(String(job.payload.model))
   return parts.join(' · ')
@@ -141,7 +155,7 @@ const empty = computed(() => jobs.loaded && jobs.items.length === 0)
       <h1 class="page-title font-display flex-1 text-[40px] leading-[1.1] text-ink max-sm:text-[30px]">Jobs</h1>
       <InfoTip
         label="How jobs run"
-        text="Conversions run in the background, one at a time by default; the rest wait in the queue. Closing the browser does not stop them."
+        text="Conversions, metadata lookups and EPUB updates run in the background, one at a time by default; the rest wait in the queue. Closing the browser does not stop them."
       />
     </header>
 
@@ -150,7 +164,7 @@ const empty = computed(() => jobs.loaded && jobs.items.length === 0)
       <p v-if="actionError" class="mt-6 text-[13px] text-danger" role="alert">{{ actionError }}</p>
 
       <p v-if="empty" class="font-display mt-14 text-[19px] italic text-ink-muted">
-        Nothing has run yet. Conversions start on their own when you add books.
+        Nothing has run yet. Conversions and metadata lookups start on their own when you add books.
       </p>
 
       <!-- Running ------------------------------------------------------------------------ -->
@@ -300,6 +314,13 @@ const empty = computed(() => jobs.loaded && jobs.items.length === 0)
                 {{ method(job) }}<template v-if="job.started_at"> · {{ elapsed(job) }}</template>
                 <template v-if="group.key === 'earlier' && job.finished_at"> · {{ formatTime(job.finished_at) }}</template>
               </span>
+              <RouterLink
+                v-if="job.type === 'enrich' && job.status === 'succeeded' && job.book_id && job.payload.lookup !== false"
+                :to="{ name: 'book', params: { id: job.book_id }, query: { enrich: job.id } }"
+                class="link text-[14px] max-sm:hidden"
+              >
+                Review matches
+              </RouterLink>
               <button
                 type="button"
                 class="w-[72px] text-right text-[13px]"

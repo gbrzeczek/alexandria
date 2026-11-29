@@ -40,6 +40,10 @@ export interface Book {
   conversion_status: ConversionStatus
   format: string
   has_cover: boolean
+  /** Dominant colour of the cover, shown while it loads. */
+  cover_color: string | null
+  /** Cache key for the cover URL (`?v=`); changes whenever the cover does. */
+  cover_version: string | null
   created_at: string
   updated_at: string
   last_sent_at: string | null
@@ -54,6 +58,7 @@ export interface Asset {
   epub_ready: boolean
   epub_size_bytes: number | null
   has_cover: boolean
+  cover_source: string | null
 }
 
 export interface LibraryRef {
@@ -65,7 +70,11 @@ export interface LibraryRef {
 
 export interface BookDetail extends Book {
   description: string | null
+  publisher: string | null
   notes: string | null
+  /** Where each field came from: filename, ai, embedded, provider:<name>, applied:<name>, user. */
+  metadata_sources: Record<string, string>
+  enriched_at: string | null
   asset: Asset
   folder_path: Folder[]
   also_in: LibraryRef[]
@@ -88,6 +97,7 @@ export type BookUpdate = Partial<
     | 'language'
     | 'isbn'
     | 'published_year'
+    | 'publisher'
     | 'description'
     | 'notes'
     | 'is_favorite'
@@ -125,6 +135,7 @@ export type BulkActionName =
   | 'unfavorite'
   | 'send'
   | 'convert'
+  | 'enrich'
   | 'delete'
 
 export interface BulkRequest {
@@ -147,7 +158,7 @@ export const SUPPORTED_FORMATS = ['epub', 'mobi', 'azw3', 'pdf', 'fb2', 'docx', 
 // --- Jobs -----------------------------------------------------------------------------------
 
 export type JobStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled'
-export type JobType = 'convert' | 'enrich' | 'send' | 'compress'
+export type JobType = 'convert' | 'enrich' | 'cover' | 'writeback' | 'send' | 'compress'
 export type ConvertMode = 'auto' | 'calibre' | 'ai_structured' | 'ai_agentic'
 
 export interface Job {
@@ -173,6 +184,7 @@ export interface Job {
 
 export interface JobDetail extends Job {
   log_text: string
+  result: EnrichResult | null
 }
 
 export interface JobPage {
@@ -185,6 +197,65 @@ export interface ConvertRequest {
   mode: ConvertMode
   model?: string | null
   time_limit_minutes?: number | null
+}
+
+// --- Metadata -------------------------------------------------------------------------------
+
+export type MetadataField =
+  | 'title'
+  | 'author'
+  | 'series'
+  | 'series_index'
+  | 'language'
+  | 'isbn'
+  | 'published_year'
+  | 'publisher'
+  | 'description'
+
+export type MetadataValues = Partial<Record<MetadataField, string | number | null>>
+
+export type ProviderName = 'bn' | 'lubimyczytac' | 'google_books' | 'open_library'
+
+export interface Candidate {
+  provider: ProviderName | string
+  provider_label: string
+  provider_id: string
+  meta: MetadataValues
+  cover_url: string | null
+  url: string | null
+  score: number
+  note: string | null
+}
+
+export interface EnrichResult {
+  query?: { title: string | null; author: string | null; isbn: string | null }
+  candidates: Candidate[]
+  /** Per provider: "2 found", "unavailable: timed out", … */
+  providers: Record<string, string>
+  applied: string | null
+}
+
+export interface EnrichRequest {
+  query?: string | null
+  auto_apply?: boolean
+  lookup?: boolean
+}
+
+export interface EnrichApply {
+  provider: string | null
+  fields: MetadataValues
+  cover_url?: string | null
+}
+
+export interface BookJobResponse {
+  book: BookDetail
+  job: JobDetail | null
+}
+
+export interface MetadataSettings {
+  providers: Record<ProviderName, boolean>
+  lookup_on_upload: boolean
+  ai_cleanup: boolean
 }
 
 // --- Settings -------------------------------------------------------------------------------
@@ -201,6 +272,7 @@ export interface AIProfile {
 
 export interface AppSettings {
   ai: Record<AIKind, AIProfile>
+  metadata: MetadataSettings
 }
 
 /** Omit a field to keep it; `null` or `''` clears it. */
@@ -212,6 +284,7 @@ export interface AIProfilePatch {
 
 export interface SettingsPatch {
   ai?: Partial<Record<AIKind, AIProfilePatch>>
+  metadata?: Partial<Omit<MetadataSettings, 'providers'>> & { providers?: Partial<Record<ProviderName, boolean>> }
 }
 
 export const CALIBRE_FORMATS = ['mobi', 'azw3', 'fb2', 'docx', 'rtf', 'txt'] as const

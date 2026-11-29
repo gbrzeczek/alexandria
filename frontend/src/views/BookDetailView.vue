@@ -14,11 +14,13 @@ import AppIcon from '@/components/AppIcon.vue'
 import BookCover from '@/components/BookCover.vue'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import ConvertDialog from '@/components/ConvertDialog.vue'
+import CoverDialog from '@/components/CoverDialog.vue'
+import EnrichDialog from '@/components/EnrichDialog.vue'
 import HintTip from '@/components/HintTip.vue'
 import InfoTip from '@/components/InfoTip.vue'
 import MoveCopyDialog, { type MoveCopyMode } from '@/components/MoveCopyDialog.vue'
 import NavToggle from '@/components/NavToggle.vue'
-import { formatBytes, formatDate, languageName } from '@/lib/format'
+import { formatBytes, formatDate, formatRelative, languageName } from '@/lib/format'
 import { useBooksStore } from '@/stores/books'
 import { useFoldersStore } from '@/stores/folders'
 import { isActive, useJobsStore } from '@/stores/jobs'
@@ -68,6 +70,7 @@ const metaLine = computed(() => {
   if (!d) return []
   return [
     d.series ? `${d.series}${d.series_index != null ? ` ${d.series_index}` : ''}` : null,
+    d.publisher,
     d.published_year ? String(d.published_year) : null,
     languageName(d.language),
     d.format.toUpperCase(),
@@ -133,10 +136,43 @@ const epubState = computed(() => {
 
 const convertOpen = ref(false)
 
+// --- Metadata & cover --------------------------------------------------------------------------
+
+const enrich = ref<{ open: boolean; jobId: number | null }>({ open: false, jobId: null })
+const coverOpen = ref(false)
+const metaJob = computed(() => jobs.latestForBook(id.value, 'enrich'))
+const coverJob = computed(() => jobs.latestForBook(id.value, 'cover'))
+const lookingUp = computed(() => !!metaJob.value && isActive(metaJob.value) && !enrich.value.open)
+const fetchingCover = computed(() => !!coverJob.value && isActive(coverJob.value))
+
+// "Review matches" from the Jobs view opens the dialog on that job's candidates.
+watch(
+  () => [route.query.enrich, detail.value?.id] as const,
+  ([jobId, loaded]) => {
+    if (!jobId || !loaded) return
+    enrich.value = { open: true, jobId: Number(jobId) }
+    router.replace({ query: { ...route.query, enrich: undefined } })
+  },
+  { immediate: true },
+)
+
+watch([lookingUp, fetchingCover], ([a, b]) => {
+  if ((a || b) && !releaseFast) releaseFast = jobs.watchFast()
+})
+
 // --- Editing -----------------------------------------------------------------------------------
 
 const saving = ref(false)
-const draft = ref({ title: '', author: '', series: '', published_year: '', language: '', isbn: '', description: '' })
+const draft = ref({
+  title: '',
+  author: '',
+  series: '',
+  published_year: '',
+  language: '',
+  isbn: '',
+  publisher: '',
+  description: '',
+})
 const titleInput = ref<HTMLInputElement | null>(null)
 
 async function startEdit() {
@@ -149,6 +185,7 @@ async function startEdit() {
     published_year: d.published_year ? String(d.published_year) : '',
     language: d.language ?? '',
     isbn: d.isbn ?? '',
+    publisher: d.publisher ?? '',
     description: d.description ?? '',
   }
   editing.value = true
@@ -158,8 +195,8 @@ async function startEdit() {
 
 async function save(patch: BookUpdate) {
   const d = await booksApi.update(id.value, patch)
-  books.cacheDetail(d)
-  books.patchLocal([d.id], d)
+  books.applyDetail(d)
+  jobs.poke() // the EPUB write-back runs as a job
   return d
 }
 
@@ -176,6 +213,7 @@ async function saveEdit() {
       published_year: year ? Number(year) : null,
       language: draft.value.language,
       isbn: draft.value.isbn,
+      publisher: draft.value.publisher,
       description: draft.value.description,
     })
     editing.value = false
@@ -272,12 +310,15 @@ function back() {
             :title="summary.title"
             :author="summary.author"
             :has-cover="summary.has_cover"
+            :cover-version="summary.cover_version"
+            :cover-color="summary.cover_color"
             mode="color"
+            loading="eager"
           />
         </div>
-        <HintTip text="Cover extraction and upload arrive with metadata enrichment">
-          <span class="link self-start text-[15px] opacity-50" tabindex="0" aria-disabled="true">Change cover</span>
-        </HintTip>
+        <button type="button" class="link self-start text-[15px]" :disabled="!detail || fetchingCover" @click="coverOpen = true">
+          {{ fetchingCover ? 'Downloading cover…' : 'Change cover' }}
+        </button>
       </div>
 
       <div class="min-w-0 flex-[1_1_380px]">
@@ -304,10 +345,16 @@ function back() {
               <input v-model="draft.language" class="field text-[14px]" placeholder="pl" maxlength="16" />
             </label>
           </div>
-          <label class="flex flex-col gap-1">
-            <span class="label-caps">ISBN</span>
-            <input v-model="draft.isbn" class="field text-[14px] tabular-nums" maxlength="32" />
-          </label>
+          <div class="grid grid-cols-[2fr_1fr] gap-5 max-sm:grid-cols-1">
+            <label class="flex flex-col gap-1">
+              <span class="label-caps">Publisher</span>
+              <input v-model="draft.publisher" class="field text-[14px]" maxlength="512" />
+            </label>
+            <label class="flex flex-col gap-1">
+              <span class="label-caps">ISBN</span>
+              <input v-model="draft.isbn" class="field text-[14px] tabular-nums" maxlength="32" />
+            </label>
+          </div>
           <label class="flex flex-col gap-1">
             <span class="label-caps">Description</span>
             <textarea v-model="draft.description" rows="5" class="field font-reading resize-y text-[15px] leading-relaxed" />
@@ -349,6 +396,14 @@ function back() {
               <span class="btn btn-secondary opacity-45" tabindex="0" aria-disabled="true">Send to Kindle</span>
             </HintTip>
             <button type="button" class="link px-2.5 text-[16px]" :disabled="!detail" @click="startEdit">Edit</button>
+            <button
+              type="button"
+              class="link px-2.5 text-[16px]"
+              :disabled="!detail"
+              @click="enrich = { open: true, jobId: lookingUp ? (metaJob?.id ?? null) : null }"
+            >
+              Find metadata
+            </button>
             <DropdownMenuRoot>
               <DropdownMenuTrigger class="icon-btn text-ink-muted" aria-label="More actions">
                 <AppIcon name="more" />
@@ -497,6 +552,16 @@ function back() {
             <span v-if="detail.isbn" class="tabular-nums">{{ detail.isbn }}</span>
             <button v-else type="button" class="link text-[15px]" @click="startEdit">Add</button>
           </dd>
+          <dt class="text-ink-muted">Metadata</dt>
+          <dd class="flex items-center" aria-live="polite">
+            <span v-if="lookingUp" class="text-ink-muted">Looking up…</span>
+            <span v-else-if="detail.enriched_at" class="text-ink-muted">Checked {{ formatRelative(detail.enriched_at) }}</span>
+            <button v-else type="button" class="link text-[15px]" @click="enrich = { open: true, jobId: null }">Look up</button>
+            <InfoTip
+              label="Where the metadata comes from"
+              text="From the file itself, then Biblioteka Narodowa, Google Books and Open Library (Settings › Metadata). Fields you typed are never replaced automatically."
+            />
+          </dd>
         </dl>
       </section>
 
@@ -526,6 +591,8 @@ function back() {
         :initial-mode="moveCopy.mode"
         @done="afterMoveCopy"
       />
+      <EnrichDialog v-model:open="enrich.open" :book="detail" :job-id="enrich.jobId" />
+      <CoverDialog v-model:open="coverOpen" :book="detail" />
       <ConvertDialog
         v-model:open="convertOpen"
         :book="detail"

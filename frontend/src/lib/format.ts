@@ -51,7 +51,9 @@ export function isToday(iso: string, now = new Date()): boolean {
 
 const JOB_TYPES: Record<string, string> = {
   convert: 'Convert',
-  enrich: 'Find metadata',
+  enrich: 'Metadata',
+  cover: 'Cover',
+  writeback: 'EPUB update',
   send: 'Send',
   compress: 'Compress',
 }
@@ -73,4 +75,9 @@ export function resolvedMethod(format: string | null, mode: keyof typeof CONVERT
   if (format === 'epub') return 'Sanitize'
   if (format === 'pdf') return 'AI structured'
   return 'Calibre'
+}
+
+/** "today at 14:05", else the date. */
+export function formatRelative(iso: string, now = new Date()): string {
+  return isToday(iso, now) ? `today at ${formatTime(iso)}` : formatDate(iso)
 }

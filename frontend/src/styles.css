@@ -116,6 +116,8 @@
   --color-on-accent: #fbf5ec;
   --color-danger: #c0392b;
   --color-success: #4f6b2a;
+  /* Selected candidate row and picked values in "Find metadata". */
+  --color-highlight: #f0e4cf;
 
   --font-display: 'EB Garamond', 'Iowan Old Style', Georgia, serif;
   --font-reading: 'Literata', Georgia, serif;

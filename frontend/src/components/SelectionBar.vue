@@ -7,6 +7,7 @@ defineEmits<{
   move: []
   copy: []
   favorite: []
+  enrich: []
   delete: []
   clear: []
 }>()
@@ -40,6 +41,9 @@ defineEmits<{
       <button type="button" class="bar-btn" @click="$emit('favorite')">
         <AppIcon name="heart" :size="16" :filled="allFavorite" />
         {{ allFavorite ? 'Unfavorite' : 'Favorite' }}
+      </button>
+      <button type="button" class="bar-btn" @click="$emit('enrich')">
+        <AppIcon name="search" :size="16" />Find metadata
       </button>
       <button type="button" class="bar-btn hover:!text-[#f0a49b]" @click="$emit('delete')">
         <AppIcon name="trash" :size="16" />Delete

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, reactive, ref } from 'vue'
-import type { AIKind, AIProfile, AIProfilePatch } from '@/api'
+import type { AIKind, AIProfile, AIProfilePatch, MetadataSettings, ProviderName, SettingsPatch } from '@/api'
 import InfoTip from '@/components/InfoTip.vue'
 import NavToggle from '@/components/NavToggle.vue'
 import { useSettingsStore } from '@/stores/settings'
@@ -119,6 +119,59 @@ async function save() {
     saveState.value = 'error'
   }
 }
+
+// --- Metadata (saved on change) -----------------------------------------------------------------
+
+const PROVIDERS: { name: ProviderName; label: string; tip: string }[] = [
+  {
+    name: 'bn',
+    label: 'Biblioteka Narodowa',
+    tip: 'The Polish national library catalogue (data.bn.org.pl): authoritative records for Polish editions. No covers.',
+  },
+  {
+    name: 'google_books',
+    label: 'Google Books',
+    tip: 'Good for English books and ISBN lookups; often has covers and descriptions.',
+  },
+  {
+    name: 'open_library',
+    label: 'Open Library',
+    tip: 'The Internet Archive’s open catalogue: English and older books, covers.',
+  },
+  {
+    name: 'lubimyczytac',
+    label: 'Lubimyczytać',
+    tip: 'Polish covers, descriptions and series. Off by default: its terms of service forbid automated downloading of its pages. Turn it on only if you accept that; Alexandria then reads at most a few pages per book, slowly, and keeps them for 30 days.',
+  },
+]
+
+const metaState = ref<'idle' | 'saved' | 'error'>('idle')
+const metaError = ref<string | null>(null)
+let metaTimer: ReturnType<typeof setTimeout> | undefined
+
+async function setMetadata(patch: NonNullable<SettingsPatch['metadata']>) {
+  const before = settings.data ? structuredClone(settings.data.metadata) : null
+  if (settings.data) {
+    // Optimistic: the switch moves at once, the request follows.
+    const m: MetadataSettings = settings.data.metadata
+    settings.data.metadata = {
+      ...m,
+      ...patch,
+      providers: { ...m.providers, ...(patch.providers ?? {}) },
+    } as MetadataSettings
+  }
+  try {
+    await settings.update({ metadata: patch })
+    metaState.value = 'saved'
+    metaError.value = null
+  } catch (e) {
+    if (settings.data && before) settings.data.metadata = before
+    metaError.value = (e as Error).message
+    metaState.value = 'error'
+  }
+  clearTimeout(metaTimer)
+  metaTimer = setTimeout(() => metaState.value === 'saved' && (metaState.value = 'idle'), 1800)
+}
 </script>
 
 <template>
@@ -233,6 +286,84 @@ async function save() {
           </div>
         </div>
       </form>
+
+      <section v-if="settings.data" id="metadata" class="settings-section" aria-labelledby="metadata-h">
+        <div class="section-lead">
+          <h2 id="metadata-h" class="font-display text-[22px] font-normal">
+            Metadata
+            <InfoTip
+              label="About metadata lookups"
+              text="Titles, authors, descriptions and covers come from the file first, then from these catalogues. Lookups run in the background and are cached; fields you typed yourself are never replaced automatically."
+            />
+          </h2>
+          <span
+            class="mt-1 block text-[13px] transition-opacity duration-200"
+            :class="[metaState === 'error' ? 'text-danger' : 'text-ink-muted', metaState === 'idle' ? 'opacity-0' : 'opacity-100']"
+            aria-live="polite"
+          >
+            {{ metaState === 'error' ? metaError : 'Saved' }}
+          </span>
+        </div>
+
+        <div class="min-w-0 flex-[999_1_420px]">
+          <fieldset class="ai-card !gap-0 !py-2">
+            <legend class="sr-only">Catalogues</legend>
+            <div
+              v-for="(p, i) in PROVIDERS"
+              :key="p.name"
+              class="flex min-h-12 items-center gap-3"
+              :class="{ 'border-b-[0.5px] border-line': i < PROVIDERS.length - 1 }"
+            >
+              <input
+                :id="`provider-${p.name}`"
+                type="checkbox"
+                class="h-[18px] w-[18px] accent-accent"
+                :checked="settings.data.metadata.providers[p.name]"
+                @change="setMetadata({ providers: { [p.name]: ($event.target as HTMLInputElement).checked } })"
+              />
+              <label :for="`provider-${p.name}`" class="flex-1 cursor-pointer text-[14px]">{{ p.label }}</label>
+              <span v-if="p.name === 'lubimyczytac' && !settings.data.metadata.providers[p.name]" class="text-[12px] text-ink-muted">
+                Off by default
+              </span>
+              <InfoTip :label="`About ${p.label}`" :text="p.tip" />
+            </div>
+          </fieldset>
+
+          <div class="mt-3 flex flex-col px-5">
+            <div class="flex min-h-11 items-center gap-3">
+              <input
+                id="lookup-on-upload"
+                type="checkbox"
+                class="h-[18px] w-[18px] accent-accent"
+                :checked="settings.data.metadata.lookup_on_upload"
+                @change="setMetadata({ lookup_on_upload: ($event.target as HTMLInputElement).checked })"
+              />
+              <label for="lookup-on-upload" class="flex-1 cursor-pointer text-[14px]">Look up books when they are added</label>
+              <InfoTip
+                label="About automatic lookups"
+                text="New books are looked up in the catalogues above. A sure match (same ISBN, or the same title and author) is applied on its own; otherwise use Find metadata on the book. The file's own metadata and cover are always read."
+              />
+            </div>
+            <div class="flex min-h-11 items-center gap-3">
+              <input
+                id="ai-cleanup"
+                type="checkbox"
+                class="h-[18px] w-[18px] accent-accent"
+                :checked="settings.data.metadata.ai_cleanup"
+                @change="setMetadata({ ai_cleanup: ($event.target as HTMLInputElement).checked })"
+              />
+              <label for="ai-cleanup" class="flex-1 cursor-pointer text-[14px]">
+                Clean up titles with the text model
+                <span v-if="!settings.data.ai.text.configured" class="ml-1.5 text-[12px] text-ink-muted">needs a text model</span>
+              </label>
+              <InfoTip
+                label="About AI clean-up"
+                text="When a file has no usable title or author inside, the text model reads its name and first pages and suggests them. A few hundred tokens per book."
+              />
+            </div>
+          </div>
+        </div>
+      </section>
     </div>
   </div>
 </template>

@@ -1,7 +1,7 @@
 import { defineStore } from 'pinia'
 import { computed, ref, shallowRef } from 'vue'
 import { jobsApi, type ConversionStatus, type Job, type JobDetail, type JobStatus } from '@/api'
-import { useBooksStore } from './books'
+import { summaryOf, useBooksStore } from './books'
 
 const ACTIVE: ReadonlySet<JobStatus> = new Set(['queued', 'running'])
 export const isActive = (job: Pick<Job, 'status'>) => ACTIVE.has(job.status)
@@ -61,17 +61,18 @@ export const useJobsStore = defineStore('jobs', () => {
           return b && b.conversion_status !== target
         })
         if (ids.length) byStatus.set(target, [...(byStatus.get(target) ?? []), ...ids])
-      } else if (before && ACTIVE.has(before) && job.type === 'convert') {
+      } else if (before && ACTIVE.has(before)) {
+        // Any finished job may have changed what we show: status, metadata, cover, EPUB size.
         finished.push(...job.book_ids)
       }
     }
     for (const [status, ids] of byStatus) books.patchLocal(ids, { conversion_status: status })
-    // Finished conversions: reload the affected books we show (status, EPUB size, language).
+    // Finished jobs: reload the affected books we show.
     for (const id of new Set(finished)) {
       if (!books.byId.has(id) && !books.details.has(id)) continue
       books
         .fetchDetail(id, true)
-        .then((d) => books.patchLocal([id], { conversion_status: d.conversion_status, language: d.language }))
+        .then((d) => books.patchLocal([id], summaryOf(d)))
         .catch(() => {})
     }
     previous.clear()

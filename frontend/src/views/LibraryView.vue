@@ -17,6 +17,7 @@ import { plural } from '@/lib/format'
 import { groupByDateAdded } from '@/lib/grouping'
 import { emptyFilters, useBooksStore, type Filters } from '@/stores/books'
 import { useFoldersStore } from '@/stores/folders'
+import { useJobsStore } from '@/stores/jobs'
 import { useLibrariesStore } from '@/stores/libraries'
 import { usePrefsStore } from '@/stores/prefs'
 
@@ -27,6 +28,7 @@ const router = useRouter()
 const libraries = useLibrariesStore()
 const folders = useFoldersStore()
 const books = useBooksStore()
+const jobs = useJobsStore()
 const prefs = usePrefsStore()
 
 const search = ref('')
@@ -178,6 +180,23 @@ async function bulkFavorite() {
     await books.setFavorite(ids, value)
     announce(`${value ? 'Added' : 'Removed'} ${plural(ids.length, 'book', 'books')} ${value ? 'to' : 'from'} favorites`)
     if (favoritesOnly.value && !value) books.removeLocal(ids)
+  } catch (e) {
+    announce((e as Error).message)
+  }
+}
+
+async function bulkEnrich() {
+  if (!library.value) return
+  const ids = selection.ids.value
+  try {
+    const res = await books.bulk(library.value.id, { book_ids: ids, action: 'enrich' })
+    jobs.poke()
+    const queued = res.affected.length
+    announce(
+      queued
+        ? `Looking up metadata for ${plural(queued, 'book', 'books')}; sure matches are applied on their own`
+        : 'Those books are already being looked up',
+    )
   } catch (e) {
     announce((e as Error).message)
   }
@@ -342,6 +361,7 @@ onActivated(() => {
       @move="openMoveCopy('move')"
       @copy="openMoveCopy('copy')"
       @favorite="bulkFavorite"
+      @enrich="bulkEnrich"
       @delete="askDelete"
       @clear="selection.clear()"
     />
