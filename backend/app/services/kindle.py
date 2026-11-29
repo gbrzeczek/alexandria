@@ -171,13 +171,16 @@ def _reply(exc: smtplib.SMTPResponseException) -> str:
     return f"{exc.smtp_code} {_text(exc.smtp_error)}".strip()
 
 
-def deliver(config: SMTPConfig, msg: EmailMessage, factory: SMTPFactory) -> None:
-    """Send ``msg``; failures become ``JobError`` with a message fit for the operator."""
+def _connect(config: SMTPConfig, factory: SMTPFactory) -> tuple[SMTPLike, str]:
     server = f"{config.host}:{config.port}"
     try:
         smtp = factory(config)
     except (OSError, smtplib.SMTPException) as exc:
         raise JobError(_scrub(f"Could not connect to {server}: {exc}", config)) from exc
+    return smtp, server
+
+
+def _handshake_and_login(smtp: SMTPLike, config: SMTPConfig, server: str) -> None:
     try:
         smtp.ehlo()
         if config.security == "starttls":
@@ -185,12 +188,43 @@ def deliver(config: SMTPConfig, msg: EmailMessage, factory: SMTPFactory) -> None
             smtp.ehlo()
         if config.username:
             smtp.login(config.username, config.password or "")
-        smtp.send_message(msg)
     except smtplib.SMTPAuthenticationError as exc:
         hint = " For Gmail, use an App Password." if "gmail" in config.host else ""
         raise JobError(
             _scrub(f"{server} refused the login ({_reply(exc)}).{hint}", config)
         ) from exc
+    except smtplib.SMTPNotSupportedError as exc:
+        raise JobError(f"{server} does not support STARTTLS; choose SSL or no encryption") from exc
+    except smtplib.SMTPResponseException as exc:
+        raise JobError(_scrub(f"{server} answered {_reply(exc)}", config)) from exc
+    except (OSError, smtplib.SMTPException) as exc:
+        raise JobError(_scrub(f"Connecting to {server} failed: {exc}", config)) from exc
+
+
+def _close_smtp(smtp: SMTPLike) -> None:
+    try:
+        smtp.quit()
+    except Exception:
+        smtp.close()
+
+
+def test_connection(config: SMTPConfig, factory: SMTPFactory) -> None:
+    """Verify SMTP connectivity, TLS and credentials without sending mail."""
+    smtp, server = _connect(config, factory)
+    try:
+        _handshake_and_login(smtp, config, server)
+    finally:
+        _close_smtp(smtp)
+
+
+def deliver(config: SMTPConfig, msg: EmailMessage, factory: SMTPFactory) -> None:
+    """Send ``msg``; failures become ``JobError`` with a message fit for the operator."""
+    smtp, server = _connect(config, factory)
+    try:
+        _handshake_and_login(smtp, config, server)
+        smtp.send_message(msg)
+    except JobError:
+        raise
     except smtplib.SMTPRecipientsRefused as exc:
         reasons = "; ".join(
             f"{addr}: {code} {_text(text)}" for addr, (code, text) in exc.recipients.items()
@@ -200,12 +234,7 @@ def deliver(config: SMTPConfig, msg: EmailMessage, factory: SMTPFactory) -> None
         raise JobError(_scrub(f"The server refused the sender ({_reply(exc)})", config)) from exc
     except smtplib.SMTPResponseException as exc:
         raise JobError(_scrub(f"{server} answered {_reply(exc)}", config)) from exc
-    except smtplib.SMTPNotSupportedError as exc:
-        raise JobError(f"{server} does not support STARTTLS; choose SSL or no encryption") from exc
     except (OSError, smtplib.SMTPException) as exc:
         raise JobError(_scrub(f"Sending through {server} failed: {exc}", config)) from exc
     finally:
-        try:
-            smtp.quit()
-        except Exception:
-            smtp.close()
+        _close_smtp(smtp)

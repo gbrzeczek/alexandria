@@ -59,7 +59,6 @@ class Library(Base):
     default_kindle_target_id: Mapped[int | None] = mapped_column(
         ForeignKey("kindle_targets.id", ondelete="SET NULL")
     )
-    inbox_path: Mapped[str | None] = mapped_column(String(1024))
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
 
 
@@ -123,6 +122,8 @@ class Book(Base):
     enriched_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
     notes: Mapped[str | None] = mapped_column(Text)
     is_favorite: Mapped[bool] = mapped_column(Boolean, default=False)
+    reading_progress: Mapped[float | None] = mapped_column(Float)
+    reading_cfi: Mapped[str | None] = mapped_column(String(512))
     conversion_status: Mapped[str] = mapped_column(String(32), default="pending")
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, index=True)
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, onupdate=utcnow)

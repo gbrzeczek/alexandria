@@ -47,7 +47,7 @@ def list_all(session: Session) -> list[LibraryOut]:
 
 
 def create(session: Session, data: LibraryCreate) -> Library:
-    lib = Library(name=data.name, slug=_unique_slug(session, data.name), inbox_path=data.inbox_path)
+    lib = Library(name=data.name, slug=_unique_slug(session, data.name))
     session.add(lib)
     session.commit()
     return lib
@@ -60,8 +60,6 @@ def update(session: Session, library_id: int, data: LibraryUpdate) -> Library:
         name = fields["name"].strip()
         lib.name = name
         lib.slug = _unique_slug(session, name, exclude_id=lib.id)
-    if "inbox_path" in fields:
-        lib.inbox_path = fields["inbox_path"] or None
     if "default_kindle_target_id" in fields:
         target_id = fields["default_kindle_target_id"]
         if target_id is not None and session.get(KindleTarget, target_id) is None:

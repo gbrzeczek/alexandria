@@ -1,10 +1,23 @@
 import { nextTick } from 'vue'
 import { createRouter, createWebHistory } from 'vue-router'
+import { useAuthStore } from '@/stores/auth'
 import LibraryView from '@/views/LibraryView.vue'
 
 const router = createRouter({
   history: createWebHistory(),
   routes: [
+    {
+      path: '/setup',
+      name: 'setup',
+      component: () => import('@/views/SetupView.vue'),
+      meta: { fullscreen: true, public: true },
+    },
+    {
+      path: '/login',
+      name: 'login',
+      component: () => import('@/views/LoginView.vue'),
+      meta: { fullscreen: true, public: true },
+    },
     { path: '/', name: 'home', component: () => import('@/views/HomeView.vue') },
     { path: '/l/:slug', name: 'library', component: LibraryView },
     { path: '/l/:slug/favorites', name: 'favorites', component: LibraryView },
@@ -36,6 +49,34 @@ const router = createRouter({
     }
     return { top: 0 }
   },
+})
+
+// Auth guard: enforce first-run setup and optional password login.
+router.beforeEach(async (to) => {
+  const auth = useAuthStore()
+  if (!auth.loaded) {
+    try {
+      await auth.load()
+    } catch {
+      // Server unreachable: let App.vue show the connection error.
+      return true
+    }
+  }
+  if (auth.setupRequired) {
+    return to.name === 'setup' ? true : { name: 'setup' }
+  }
+  if (to.name === 'setup') {
+    return { name: 'home' }
+  }
+  if (auth.enabled && !auth.authenticated) {
+    return to.name === 'login'
+      ? true
+      : { name: 'login', query: to.fullPath !== '/' ? { redirect: to.fullPath } : undefined }
+  }
+  if (to.name === 'login') {
+    return { name: 'home' }
+  }
+  return true
 })
 
 // View Transitions: crossfade the content area and morph the opened cover. The sidebar has

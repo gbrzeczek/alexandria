@@ -8,6 +8,7 @@ a value that is not already a Fernet key is stretched into one with SHA-256.
 import base64
 import binascii
 import hashlib
+import hmac
 import os
 from pathlib import Path
 
@@ -43,7 +44,12 @@ def load_or_create_key(env_key: str | None, key_file: Path) -> bytes:
 
 class SecretBox:
     def __init__(self, key: bytes) -> None:
+        self._key = key
         self._fernet = Fernet(key)
+
+    def derive_key(self, purpose: bytes) -> bytes:
+        """Derive a domain-separated 32-byte key (e.g. for HMAC session signing)."""
+        return hmac.new(self._key, purpose, hashlib.sha256).digest()
 
     def encrypt(self, plaintext: str) -> str:
         return self._fernet.encrypt(plaintext.encode()).decode()

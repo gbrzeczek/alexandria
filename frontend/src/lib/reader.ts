@@ -95,3 +95,34 @@ export function currentEntry(
   }
   return best
 }
+
+export interface ProgressInput {
+  cfi?: string | null
+  spineIndex: number
+  spineLength: number
+  displayedPage?: number
+  displayedTotal?: number
+  atStart?: boolean
+  atEnd?: boolean
+  /** Result of ``book.locations.percentageFromCfi(cfi)`` when locations are ready. */
+  locationPercentage?: number | null
+}
+
+/**
+ * Compute reading progress in ``[0, 1]`` from an epub.js location.
+ * Prefers location-based percentage once generated, falling back to spine + page fraction.
+ */
+export function computeReadingProgress(input: ProgressInput): number {
+  const { locationPercentage, spineIndex, spineLength, displayedPage, displayedTotal, atEnd } = input
+  if (atEnd) return 1
+  if (typeof locationPercentage === 'number' && Number.isFinite(locationPercentage) && locationPercentage >= 0) {
+    return Math.round(Math.min(1, Math.max(0, locationPercentage)) * 10000) / 10000
+  }
+  const totalSections = Math.max(1, spineLength)
+  const clampedSection = Math.min(totalSections - 1, Math.max(0, spineIndex))
+  const pages = Math.max(1, displayedTotal ?? 1)
+  const page = Math.min(pages, Math.max(1, displayedPage ?? 1))
+  // At page 1 of section 0 we're at the start (0), otherwise advance smoothly through the book.
+  const raw = clampedSection === 0 && page <= 1 ? 0 : (clampedSection + page / pages) / totalSections
+  return Math.round(Math.min(1, Math.max(0, raw)) * 10000) / 10000
+}

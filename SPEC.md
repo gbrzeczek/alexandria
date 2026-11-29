@@ -24,7 +24,7 @@ Target runtime: single Docker container on modest home-server hardware (e.g., In
   - Calibre CLI (`ebook-convert`) for `.mobi`, `.azw3`, `.fb2`, `.docx`, `.rtf`, `.txt`.
   - Python packages: `pymupdf` (`fitz`), `pdfplumber`, `ebooklib`, `lxml`, `beautifulsoup4`, `Pillow`, `httpx`, `openai` (OpenAI-compatible client).
 - **Packaging:** Multi-stage `Dockerfile` (Node stage builds Vue SPA → Python + Calibre CLI runtime serves API, static SPA, and in-process background job worker) + `docker-compose.yml`. Calibre is the official self-contained build, pinned by version and SHA-256 per architecture (amd64/arm64) in the `Dockerfile` and run headless with `QT_QPA_PLATFORM=offscreen`; upgrading means bumping the version and both digests. It bundles its own Qt, so it is still most of the image's size (≈2.2 GB total).
-- **Runtime configuration (env, `ALEXANDRIA_*`):** `DATA_DIR`, `SECRET_KEY`, `WORKER_CONCURRENCY` (default 1; 0 disables the worker threads), `JOB_MAX_ATTEMPTS` (default 3), `CALIBRE_BIN`, `CALIBRE_TIMEOUT_SECONDS` (900), `AI_REQUEST_TIMEOUT_SECONDS` (180), `AI_MAX_TOKENS_PER_JOB` (2,000,000), `AI_TEXT_CHUNK_CHARS` (12,000), `AI_VISION_BATCH_PAGES` (4), `AGENTIC_MAX_ITERATIONS` (6), `AGENTIC_RUN_TIMEOUT_SECONDS` (300), `AGENTIC_DEFAULT_TIME_LIMIT_MINUTES` (20), `ENRICH_ON_UPLOAD` (true; queue an `enrich` job per uploaded book), `METADATA_TIMEOUT_SECONDS` (8).
+- **Runtime configuration (env, `ALEXANDRIA_*`):** `DATA_DIR`, `SECRET_KEY`, `WORKER_CONCURRENCY` (default 1; 0 disables the worker threads), `JOB_MAX_ATTEMPTS` (default 3), `CALIBRE_BIN`, `CALIBRE_TIMEOUT_SECONDS` (900), `AI_REQUEST_TIMEOUT_SECONDS` (180), `AI_MAX_TOKENS_PER_JOB` (2,000,000), `AI_TEXT_CHUNK_CHARS` (12,000), `AI_VISION_BATCH_PAGES` (4), `AGENTIC_MAX_ITERATIONS` (6), `AGENTIC_RUN_TIMEOUT_SECONDS` (300), `AGENTIC_DEFAULT_TIME_LIMIT_MINUTES` (20), `ENRICH_ON_UPLOAD` (true; queue an `enrich` job per uploaded book), `METADATA_TIMEOUT_SECONDS` (8), `AUTH_MODE` (`password` | `none`, optional env override), `SESSION_TTL_DAYS` (30), `AUTH_RATE_LIMIT_MAX` (10), `AUTH_RATE_LIMIT_WINDOW_SECONDS` (300).
 - **Persistence:** Single mounted volume `/data`:
   - `/data/alexandria.db` — SQLite database
   - `/data/files/<sha256>/` — content-addressed assets (`original.<ext>`, `book.epub`, `cover.webp`)
@@ -37,16 +37,14 @@ Target runtime: single Docker container on modest home-server hardware (e.g., In
 - `libraries` is a first-class entity with a quick switcher in the UI.
 - Each library maintains its own:
   - Nested folder hierarchy
-  - Book entries (metadata overrides, favorites)
+  - Book entries (metadata overrides, favorites, reading progress)
   - Default Kindle target(s)
-  - Optional watched inbox folder path
 - **Copy to library:** Users can copy a book into another library; the new `books` row references the same underlying `book_assets` row without duplicating files or re-running conversion.
 
 ### 3.2 Ingest & Storage
 - Supported input formats: `.epub`, `.mobi`, `.azw3`, `.pdf`, `.fb2`, `.docx`, `.rtf`, `.txt`.
-- Ingest methods:
+- Ingest method:
   - Web UI multi-file drag-and-drop upload into the active library (and optional target folder).
-  - Optional filesystem watched inbox folder per library.
 - Deduplication:
   - Compute SHA-256 of uploaded original file.
   - Reuse existing `book_assets` if the hash already exists on disk; warn/skip if the asset already exists in the same library.
@@ -95,7 +93,7 @@ Target runtime: single Docker container on modest home-server hardware (e.g., In
 ### 3.5 Organization, Search & Sorting
 - **Folders:** Nested virtual folder tree per library (`parent_id` self-reference); drag-and-drop or action menu to move books/folders.
 - **Favorites:** Per-book `is_favorite` boolean.
-- **No reading progress:** Alexandria does not track reading status or position. Amazon offers no public API to sync Kindle reading progress, and a manually maintained status is not worth the UI weight. Revisit only if a reliable sync source appears.
+- **Reading progress:** Each library book entry stores `reading_progress` (0–1 fraction, nullable) and `reading_cfi` (EPUB CFI position). The in-app reader resumes at the saved CFI and persists progress as you read; book covers display a discrete 3 px oxblood progress bar along the bottom edge whenever `reading_progress > 0`.
 - **Sorting:** Date added (`created_at`), title, author, publication year, and last sent date.
 - **Grouping (optional view setting):** Group the grid by date added into sections (Today, This week, then one section per month, e.g. "November 2026"). Only available when sorting by date added; grouping is computed client-side from `created_at` in the operator's local time zone, and section headers stay sticky while scrolling.
 - **Multi-selection:** Books are selectable for bulk actions:
@@ -114,11 +112,11 @@ Target runtime: single Docker container on modest home-server hardware (e.g., In
   - Paginated and scrolled reading modes (arrow keys and Page Up/Down turn pages)
   - Adjustable font size (14–28 px) and Light / Sepia / Dark themes, text set in Literata (self-hosted, loaded into the book's iframe from `/fonts/reader.css`); books' scripts never run
   - Quick view toggle to open `original.pdf` (when the original is a PDF) side by side for conversion QA, in the browser's own PDF viewer (`GET /books/{id}/files/original?inline=true`); below ~900 px it replaces the EPUB instead
-- Reader preferences (mode, size, theme) persist per browser in `localStorage`; the reading position does not (§3.5).
+- Reader preferences (mode, size, theme) persist per browser in `localStorage`; reading position (`reading_progress` and `reading_cfi`) persists on the book entry via `PUT /api/v1/books/{id}/progress`.
 
 ### 3.7 Send to Kindle & Delivery History
 - **Targets:** Manage multiple named Kindle destinations (`name`, `email` e.g. `user@kindle.com`, unique case-insensitively) on the **Kindle** page (sidebar), which also shows each target's last delivery and the delivery history of every library. Each library may configure a default target (`libraries.default_kindle_target_id`); the first Kindle added becomes the default of every library without one. Removing a Kindle keeps its history (the address is kept on each log) and cancels its queued sends.
-- **Transport:** Standard **SMTP** (`host`, `port`, security `starttls` | `ssl` | `none`, `username`, `password`, `from_email`; an empty sender falls back to the username) with a one-click **Gmail App Password** preset (`smtp.gmail.com:587`, STARTTLS) in Settings › Email for Kindle. The password is a Fernet secret (`smtp.password`), masked like the AI keys. Login and recipient errors are reported in plain words, with the password scrubbed. `POST /settings/test-smtp` is deferred to Milestone 5.
+- **Transport:** Standard **SMTP** (`host`, `port`, security `starttls` | `ssl` | `none`, `username`, `password`, `from_email`; an empty sender falls back to the username) with a one-click **Gmail App Password** preset (`smtp.gmail.com:587`, STARTTLS) in Settings › Email for Kindle. The password is a Fernet secret (`smtp.password`), masked like the AI keys. Login and recipient errors are reported in plain words, with the password scrubbed. `POST /settings/test-smtp` verifies connectivity, TLS, and credentials without sending mail.
 - **Sending** (`POST /books/{id}/send`, bulk `send`, the "Send to Kindle" button, the cover overlay and the selection bar) only queues a `send` job per book and Kindle (one active per pair). The request checks what it can answer at once (a Kindle or the library default, SMTP configured, `book.epub` exists: otherwise "convert it first", and the dialog offers to queue the conversion); bulk send skips books without an EPUB.
 - **Pre-flight pipeline** (in the job):
   1. Verify `book.epub` exists.
@@ -176,10 +174,10 @@ Target runtime: single Docker container on modest home-server hardware (e.g., In
 
 | Table | Key Columns | Notes |
 |---|---|---|
-| `libraries` | `id`, `name`, `slug` (UNIQUE), `default_kindle_target_id`, `inbox_path`, `created_at` | First-class workspace switcher |
+| `libraries` | `id`, `name`, `slug` (UNIQUE), `default_kindle_target_id`, `created_at` | First-class workspace switcher |
 | `folders` | `id`, `library_id` (FK), `parent_id` (FK self, nullable), `name`, `created_at` | Unique `(library_id, parent_id, name)` |
 | `book_assets` | `id`, `original_sha256` (UNIQUE), `original_filename`, `original_format`, `original_size_bytes`, `epub_ready`, `epub_size_bytes`, `cover_path`, `cover_color`, `cover_version`, `cover_source`, `created_at` | Content-addressed files on disk; cover fields per §3.4 |
-| `books` | `id`, `library_id` (FK), `asset_id` (FK), `folder_id` (FK, nullable), `title`, `author`, `series`, `series_index`, `language`, `isbn`, `published_year`, `publisher`, `description`, `metadata_sources` (JSON `{field: source}`), `enriched_at`, `notes`, `is_favorite`, `conversion_status`, `created_at`, `updated_at` | Unique `(library_id, asset_id)`; `conversion_status` ∈ `pending`, `queued`, `converting`, `ready`, `failed` |
+| `books` | `id`, `library_id` (FK), `asset_id` (FK), `folder_id` (FK, nullable), `title`, `author`, `series`, `series_index`, `language`, `isbn`, `published_year`, `publisher`, `description`, `metadata_sources` (JSON `{field: source}`), `enriched_at`, `notes`, `is_favorite`, `reading_progress`, `reading_cfi`, `conversion_status`, `created_at`, `updated_at` | Unique `(library_id, asset_id)`; `conversion_status` ∈ `pending`, `queued`, `converting`, `ready`, `failed` |
 | `books_fts` | Virtual FTS5 table (`rowid` = `books.id`) indexing `title`, `author`, `series`, `isbn`, `original_filename`, `notes` | Synced by the service layer; text is diacritic-folded in Python (e.g. `ł`→`l`) before indexing and querying |
 | `kindle_targets` | `id`, `name`, `email`, `created_at` | Reusable across libraries; a library points at its default |
 | `send_logs` | `id`, `book_id` (FK), `kindle_target_id` (FK, SET NULL), `recipient`, `sent_at`, `file_size_bytes`, `status` (`sent` \| `failed`), `error_message`, `compressed`, `job_id` (FK, SET NULL) | Tracks all Send-to-Kindle attempts (§3.7) |
@@ -191,13 +189,13 @@ Target runtime: single Docker container on modest home-server hardware (e.g., In
 
 ## 5. REST API Surface (`/api/v1`)
 
-- **Health & Auth:** `GET /health`, `GET /auth/status`, `POST /auth/setup`, `POST /auth/login`, `POST /auth/logout`, `GET /auth/me`
+- **Health & Auth:** `GET /health` (checks SQLite, storage, worker; `503` when degraded), `GET /auth/status`, `POST /auth/setup`, `POST /auth/login`, `POST /auth/logout`, `GET /auth/me`, `PATCH /auth/settings` (enable/disable password auth or change password)
 - **Libraries:** `GET /libraries`, `POST /libraries`, `PATCH /libraries/{id}`, `DELETE /libraries/{id}`
 - **Folders:** `GET /libraries/{id}/folders`, `POST /libraries/{id}/folders`, `PATCH /folders/{id}` (rename and/or move via `parent_id`), `DELETE /folders/{id}` (removes the subtree; books inside move up to the deleted folder's parent)
 - **Books:**
   - `GET /libraries/{id}/books` (query: `folder_id`, `include_subfolders` (default true), `q`, `favorite`, `format` (repeatable), `language` (repeatable), `conversion_status`, `sent`, `sort`, `order`, `page`, `limit`)
   - `POST /libraries/{id}/books/upload` (multipart file upload + optional `folder_id`)
-  - `GET /books/{id}`, `PATCH /books/{id}`, `DELETE /books/{id}`
+  - `GET /books/{id}`, `PATCH /books/{id}`, `PUT /books/{id}/progress` (`progress`, `cfi`), `DELETE /books/{id}`
   - `POST /libraries/{id}/books/bulk` (`book_ids`, `action`: `move` | `copy` | `favorite` | `unfavorite` | `send` | `convert` | `enrich` | `delete`, plus action params such as `folder_id`, `target_library_id`, `kindle_target_id` (default: the library's), `compress_if_needed`; `send` fails the request without SMTP or a Kindle and skips books without an EPUB)
   - `POST /books/{id}/copy` (`target_library_id`, optional `target_folder_id`)
   - `PATCH /books/{id}` marks edited metadata fields as `user` and queues a `writeback` job when an EPUB-visible field changed
@@ -263,4 +261,4 @@ alexandria/
 2. **Milestone 2 — Conversion Engine:** SQLite job queue worker, Calibre CLI integration, EPUB UTF-8/Kindle sanitizer, BYOK AI structured PDF→EPUB converter (text + vision), agentic rescue mode.
 3. **Milestone 3 — Metadata & Covers:** Embedded extraction, filename/LLM cleanup, Biblioteka Narodowa + Google Books/Open Library providers (Lubimyczytać dropped: its terms forbid automated access), cover management, EPUB metadata write-back.
 4. **Milestone 4 — Reader & Send to Kindle:** Embedded `epubjs` reader (+ original PDF toggle), SMTP sender with Gmail preset, image compression for oversized EPUBs, multi-target management, send history logs.
-5. **Milestone 5 — Operational Polish:** Watched inbox folders, optional single-user auth, SMTP/AI connection test endpoints, container healthcheck.
+5. **Milestone 5 — Operational Polish:** Optional single-user auth (first-run setup + Settings), SMTP/AI connection test endpoints, container healthcheck, and reading progress tracking (discrete cover progress bar + reader resume). Watched inbox folders dropped.

@@ -17,7 +17,6 @@ class ORM(BaseModel):
 
 class LibraryCreate(BaseModel):
     name: str = Field(min_length=1, max_length=200)
-    inbox_path: str | None = None
 
     @field_validator("name")
     @classmethod
@@ -30,7 +29,6 @@ class LibraryCreate(BaseModel):
 
 class LibraryUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=200)
-    inbox_path: str | None = None
     default_kindle_target_id: int | None = None
 
 
@@ -39,7 +37,6 @@ class LibraryOut(ORM):
     name: str
     slug: str
     default_kindle_target_id: int | None
-    inbox_path: str | None
     created_at: datetime
     book_count: int = 0
 
@@ -112,6 +109,8 @@ class BookOut(ORM):
     isbn: str | None
     published_year: int | None
     is_favorite: bool
+    reading_progress: float | None = None
+    reading_cfi: str | None = None
     conversion_status: str
     format: str
     has_cover: bool
@@ -165,7 +164,14 @@ class BookUpdate(BaseModel):
     description: str | None = None
     notes: str | None = None
     is_favorite: bool | None = None
+    reading_progress: float | None = Field(default=None, ge=0.0, le=1.0)
+    reading_cfi: str | None = Field(default=None, max_length=512)
     folder_id: int | None = None
+
+
+class ReadingProgressUpdate(BaseModel):
+    progress: float | None = Field(default=None, ge=0.0, le=1.0)
+    cfi: str | None = Field(default=None, max_length=512)
 
 
 class UploadResult(BaseModel):
@@ -524,3 +530,55 @@ class SettingsPatch(BaseModel):
     metadata: MetadataSettingsPatch | None = None
     smtp: SMTPSettingsPatch | None = None
     kindle: KindleSettingsPatch | None = None
+
+
+class ConnectionTestOut(BaseModel):
+    ok: bool
+    message: str
+    latency_ms: int | None = None
+    model: str | None = None
+
+
+class SMTPTestRequest(SMTPSettingsPatch):
+    """Optional unsaved overrides to test before saving; omitted fields use stored SMTP config."""
+
+
+class AITestRequest(AIProfilePatch):
+    """Test a text or vision AI profile; omitted fields use the stored profile."""
+
+    kind: Literal["text", "vision"]
+
+
+# --- Auth & health -------------------------------------------------------------------------
+
+
+AuthMode = Literal["password", "none"]
+
+
+class AuthStatusOut(BaseModel):
+    mode: AuthMode
+    enabled: bool
+    setup_required: bool
+    authenticated: bool
+    locked_by_env: bool = False
+    password_set: bool = False
+
+
+class AuthSetupRequest(BaseModel):
+    mode: AuthMode
+    password: str | None = Field(default=None, max_length=1000)
+
+
+class AuthLoginRequest(BaseModel):
+    password: str = Field(min_length=1, max_length=1000)
+
+
+class AuthSettingsUpdate(BaseModel):
+    mode: AuthMode | None = None
+    current_password: str | None = Field(default=None, max_length=1000)
+    new_password: str | None = Field(default=None, max_length=1000)
+
+
+class HealthOut(BaseModel):
+    status: Literal["ok", "degraded"]
+    checks: dict[str, str]

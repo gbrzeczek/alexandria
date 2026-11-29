@@ -1,5 +1,11 @@
 export const API_BASE = '/api/v1'
 
+let unauthorizedHandler: (() => void) | null = null
+
+export function setUnauthorizedHandler(handler: (() => void) | null) {
+  unauthorizedHandler = handler
+}
+
 export class ApiError extends Error {
   constructor(
     public status: number,
@@ -37,15 +43,25 @@ async function parseError(res: Response): Promise<ApiError> {
 export async function request<T>(
   method: string,
   path: string,
-  options: { params?: Params; body?: unknown; signal?: AbortSignal } = {},
+  options: { params?: Params; body?: unknown; signal?: AbortSignal; keepalive?: boolean } = {},
 ): Promise<T> {
-  const init: RequestInit = { method, signal: options.signal, headers: {} }
+  const init: RequestInit = {
+    method,
+    signal: options.signal,
+    keepalive: options.keepalive,
+    headers: {},
+  }
   if (options.body !== undefined) {
     init.body = JSON.stringify(options.body)
     ;(init.headers as Record<string, string>)['Content-Type'] = 'application/json'
   }
   const res = await fetch(`${API_BASE}${path}${buildQuery(options.params)}`, init)
-  if (!res.ok) throw await parseError(res)
+  if (!res.ok) {
+    if (res.status === 401 && !path.startsWith('/auth/')) {
+      unauthorizedHandler?.()
+    }
+    throw await parseError(res)
+  }
   if (res.status === 204) return undefined as T
   return (await res.json()) as T
 }

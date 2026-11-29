@@ -5,7 +5,6 @@ export interface Library {
   name: string
   slug: string
   default_kindle_target_id: number | null
-  inbox_path: string | null
   created_at: string
   book_count: number
 }
@@ -37,6 +36,10 @@ export interface Book {
   isbn: string | null
   published_year: number | null
   is_favorite: boolean
+  /** Fraction read in [0, 1], or null when unread. */
+  reading_progress: number | null
+  /** Last EPUB CFI position for resuming in the reader. */
+  reading_cfi: string | null
   conversion_status: ConversionStatus
   format: string
   has_cover: boolean
@@ -105,6 +108,8 @@ export type BookUpdate = Partial<
     | 'description'
     | 'notes'
     | 'is_favorite'
+    | 'reading_progress'
+    | 'reading_cfi'
     | 'folder_id'
   >
 >
@@ -389,3 +394,38 @@ export interface SendRequest {
 }
 
 export const CALIBRE_FORMATS = ['mobi', 'azw3', 'fb2', 'docx', 'rtf', 'txt'] as const
+
+// --- Connection tests & Auth ----------------------------------------------------------------
+
+export interface ConnectionTestResult {
+  ok: boolean
+  message: string
+  latency_ms: number | null
+  model: string | null
+}
+
+export interface AITestRequest extends AIProfilePatch {
+  kind: AIKind
+}
+
+export type AuthMode = 'password' | 'none'
+
+export interface AuthStatus {
+  mode: AuthMode
+  enabled: boolean
+  setup_required: boolean
+  authenticated: boolean
+  locked_by_env: boolean
+  password_set: boolean
+}
+
+export interface AuthSetupRequest {
+  mode: AuthMode
+  password?: string | null
+}
+
+export interface AuthSettingsUpdate {
+  mode?: AuthMode | null
+  current_password?: string | null
+  new_password?: string | null
+}

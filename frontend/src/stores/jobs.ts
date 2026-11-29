@@ -113,19 +113,33 @@ export const useJobsStore = defineStore('jobs', () => {
     }, delay)
   }
 
+  function onVisibility() {
+    if (!document.hidden && started) poke()
+  }
+
   function start() {
     if (started) return
     started = true
-    refresh().finally(() => schedule())
-    document.addEventListener('visibilitychange', () => {
-      if (!document.hidden) poke()
+    refresh().finally(() => {
+      if (started) schedule()
     })
+    document.addEventListener('visibilitychange', onVisibility)
+  }
+
+  function stop() {
+    started = false
+    clearTimeout(timer)
+    timer = undefined
+    document.removeEventListener('visibilitychange', onVisibility)
   }
 
   /** Refresh now (after enqueue/cancel/retry), then keep the cadence. */
   function poke() {
+    if (!started) return
     clearTimeout(timer)
-    refresh().finally(() => schedule())
+    refresh().finally(() => {
+      if (started) schedule()
+    })
   }
 
   /** Poll fast while the returned release function has not been called. */
@@ -180,6 +194,7 @@ export const useJobsStore = defineStore('jobs', () => {
     latestForBook,
     refresh,
     start,
+    stop,
     poke,
     watchFast,
     fetchDetail,

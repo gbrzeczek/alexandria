@@ -81,6 +81,8 @@ def to_out(book: Book, last_sent_at=None, sends=None) -> BookOut:  # type: ignor
         isbn=book.isbn,
         published_year=book.published_year,
         is_favorite=book.is_favorite,
+        reading_progress=book.reading_progress,
+        reading_cfi=book.reading_cfi,
         conversion_status=book.conversion_status,
         format=book.asset.original_format,
         has_cover=book.asset.cover_path is not None,
@@ -369,6 +371,22 @@ def update_book(
         enrichment.enqueue_writeback(session, worker, book)
     session.commit()
     return book
+
+
+def set_progress(
+    session: Session, book_id: int, progress: float | None, cfi: str | None
+) -> BookOut:
+    """Save the reader's position (0..1 fraction and optional EPUB CFI). Never touches EPUB/FTS."""
+    book = get(session, book_id)
+    book.reading_progress = None if progress is None else max(0.0, min(1.0, float(progress)))
+    book.reading_cfi = (cfi or "").strip() or None
+    session.commit()
+    last_sent = session.scalar(
+        select(func.max(SendLog.sent_at)).where(
+            SendLog.book_id == book.id, SendLog.status == "sent"
+        )
+    )
+    return to_out(book, last_sent, sending.badges(session, [book.id]).get(book.id))
 
 
 def copy_to_library(

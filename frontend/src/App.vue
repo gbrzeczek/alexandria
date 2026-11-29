@@ -1,16 +1,20 @@
 <script setup lang="ts">
 import { TooltipProvider } from 'reka-ui'
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { RouterView, useRoute } from 'vue-router'
+import { RouterView, useRoute, useRouter } from 'vue-router'
+import { setUnauthorizedHandler } from '@/api'
 import AppSidebar from '@/components/AppSidebar.vue'
+import { useAuthStore } from '@/stores/auth'
 import { useJobsStore } from '@/stores/jobs'
 import { useLibrariesStore } from '@/stores/libraries'
 import { useUiStore } from '@/stores/ui'
 
+const auth = useAuthStore()
 const libraries = useLibrariesStore()
 const jobs = useJobsStore()
 const ui = useUiStore()
 const route = useRoute()
+const router = useRouter()
 const error = ref<string | null>(null)
 
 // Narrow widths: the sidebar is a drawer; close it on navigation and Esc.
@@ -18,17 +22,38 @@ watch(() => route.fullPath, () => (ui.navOpen = false))
 function onKey(e: KeyboardEvent) {
   if (e.key === 'Escape' && ui.navOpen) ui.navOpen = false
 }
-onMounted(() => window.addEventListener('keydown', onKey))
-onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
-
-onMounted(async () => {
-  jobs.start() // background conversions: sidebar count and live book statuses
-  try {
-    await libraries.load()
-  } catch (e) {
-    error.value = (e as Error).message
-  }
+onMounted(() => {
+  window.addEventListener('keydown', onKey)
+  setUnauthorizedHandler(() => {
+    auth.markUnauthenticated()
+    jobs.stop()
+    if (route.name !== 'login' && route.name !== 'setup') {
+      router.replace({ name: 'login', query: route.fullPath !== '/' ? { redirect: route.fullPath } : undefined })
+    }
+  })
 })
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', onKey)
+  setUnauthorizedHandler(null)
+})
+
+watch(
+  () => auth.canAccessApp,
+  async (ready) => {
+    if (!ready) {
+      jobs.stop()
+      return
+    }
+    jobs.start() // background conversions: sidebar count and live book statuses
+    try {
+      await libraries.load()
+      error.value = null
+    } catch (e) {
+      error.value = (e as Error).message
+    }
+  },
+  { immediate: true },
+)
 </script>
 
 <template>
@@ -42,10 +67,10 @@ onMounted(async () => {
         @click="ui.navOpen = false"
       />
       <main class="content min-w-0 flex-1">
-        <p v-if="error" class="px-14 pt-10 text-[14px] text-danger">
-          Could not reach the Alexandria server: {{ error }}
+        <p v-if="auth.error || error" class="px-14 pt-10 text-[14px] text-danger">
+          Could not reach the Alexandria server: {{ auth.error ?? error }}
         </p>
-        <RouterView v-else-if="libraries.loaded" v-slot="{ Component }">
+        <RouterView v-else-if="route.meta.public || libraries.loaded" v-slot="{ Component }">
           <KeepAlive include="LibraryView">
             <component :is="Component" />
           </KeepAlive>

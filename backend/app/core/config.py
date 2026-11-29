@@ -2,7 +2,9 @@
 
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 SUPPORTED_FORMATS: tuple[str, ...] = ("epub", "mobi", "azw3", "pdf", "fb2", "docx", "rtf", "txt")
@@ -37,6 +39,19 @@ class Settings(BaseSettings):
     # Metadata enrichment (SPEC §3.4). ENRICH_ON_UPLOAD queues an ``enrich`` job per new book.
     enrich_on_upload: bool = True
     metadata_timeout_seconds: float = 8.0
+
+    # Authentication (SPEC §3.8). Unset follows first-run setup stored in SQLite settings.
+    auth_mode: Literal["password", "none"] | None = None
+    session_ttl_days: int = 30
+    auth_rate_limit_max: int = 10
+    auth_rate_limit_window_seconds: int = 300
+
+    @field_validator("auth_mode", mode="before")
+    @classmethod
+    def _empty_auth_mode(cls, value: object) -> object:
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value.strip().lower() if isinstance(value, str) else value
 
     @property
     def files_dir(self) -> Path:

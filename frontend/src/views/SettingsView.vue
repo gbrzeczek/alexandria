@@ -1,21 +1,26 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, reactive, ref } from 'vue'
 import { RouterLink } from 'vue-router'
-import type {
-  AIKind,
-  AIProfile,
-  AIProfilePatch,
-  AppSettings,
-  MetadataSettings,
-  ProviderName,
-  SettingsPatch,
-  SMTPSecurity,
-  SMTPSettingsPatch,
+import {
+  settingsApi,
+  type AIKind,
+  type AIProfile,
+  type AIProfilePatch,
+  type AITestRequest,
+  type AppSettings,
+  type ConnectionTestResult,
+  type MetadataSettings,
+  type ProviderName,
+  type SettingsPatch,
+  type SMTPSecurity,
+  type SMTPSettingsPatch,
 } from '@/api'
 import InfoTip from '@/components/InfoTip.vue'
 import NavToggle from '@/components/NavToggle.vue'
+import { useAuthStore } from '@/stores/auth'
 import { useSettingsStore } from '@/stores/settings'
 
+const auth = useAuthStore()
 const settings = useSettingsStore()
 const error = ref<string | null>(null)
 const saveState = ref<'idle' | 'saving' | 'saved' | 'error'>('idle')
@@ -132,6 +137,37 @@ async function save() {
   }
 }
 
+interface TestState {
+  testing: boolean
+  result: ConnectionTestResult | null
+}
+
+const aiTests = reactive<Record<AIKind, TestState>>({
+  text: { testing: false, result: null },
+  vision: { testing: false, result: null },
+})
+
+async function testAi(kind: AIKind) {
+  const d = drafts[kind]
+  const payload: AITestRequest = {
+    kind,
+    base_url: d.base_url.trim() || null,
+    model: d.model.trim() || null,
+  }
+  if (d.replacing && d.api_key !== null) {
+    payload.api_key = d.api_key.trim() || null
+  }
+  aiTests[kind].testing = true
+  aiTests[kind].result = null
+  try {
+    aiTests[kind].result = await settingsApi.testAi(payload)
+  } catch (e) {
+    aiTests[kind].result = { ok: false, message: (e as Error).message, latency_ms: null, model: null }
+  } finally {
+    aiTests[kind].testing = false
+  }
+}
+
 // --- Email for Kindle (SMTP) --------------------------------------------------------------------
 
 const DEFAULT_PORTS: Record<SMTPSecurity, number> = { starttls: 587, ssl: 465, none: 25 }
@@ -223,6 +259,30 @@ async function saveSmtp() {
   }
 }
 
+const smtpTest = reactive<TestState>({ testing: false, result: null })
+
+async function testSmtp() {
+  const payload: SMTPSettingsPatch = {
+    host: smtp.host.trim() || null,
+    port: smtp.port.trim() ? Number(smtp.port) : null,
+    security: smtp.security,
+    username: smtp.username.trim() || null,
+    from_email: smtp.from_email.trim() || null,
+  }
+  if (smtp.replacing && smtp.password !== null) {
+    payload.password = smtp.password.trim() || null
+  }
+  smtpTest.testing = true
+  smtpTest.result = null
+  try {
+    smtpTest.result = await settingsApi.testSmtp(payload)
+  } catch (e) {
+    smtpTest.result = { ok: false, message: (e as Error).message, latency_ms: null, model: null }
+  } finally {
+    smtpTest.testing = false
+  }
+}
+
 // --- Metadata (saved on change) -----------------------------------------------------------------
 
 const PROVIDERS: { name: ProviderName; label: string; tip: string }[] = [
@@ -269,6 +329,76 @@ async function setMetadata(patch: NonNullable<SettingsPatch['metadata']>) {
   }
   clearTimeout(metaTimer)
   metaTimer = setTimeout(() => metaState.value === 'saved' && (metaState.value = 'idle'), 1800)
+}
+
+// --- Access (Authentication) --------------------------------------------------------------------
+
+const authCurrent = ref('')
+const authNew = ref('')
+const authConfirm = ref('')
+const authBusy = ref(false)
+const authState = ref<'idle' | 'saved' | 'error'>('idle')
+const authMessage = ref<string | null>(null)
+const authDisabling = ref(false)
+
+function clearAuthForm() {
+  authCurrent.value = ''
+  authNew.value = ''
+  authConfirm.value = ''
+  authDisabling.value = false
+}
+
+async function savePassword() {
+  authMessage.value = null
+  if (authNew.value.length < 8) {
+    authState.value = 'error'
+    authMessage.value = 'Password must be at least 8 characters.'
+    return
+  }
+  if (authNew.value !== authConfirm.value) {
+    authState.value = 'error'
+    authMessage.value = 'Passwords do not match.'
+    return
+  }
+  authBusy.value = true
+  try {
+    await auth.updateSettings({
+      mode: 'password',
+      current_password: auth.enabled ? authCurrent.value : null,
+      new_password: authNew.value,
+    })
+    clearAuthForm()
+    authState.value = 'saved'
+    authMessage.value = auth.enabled ? 'Password saved' : 'Password enabled'
+    setTimeout(() => authState.value === 'saved' && (authState.value = 'idle'), 2200)
+  } catch (e) {
+    authState.value = 'error'
+    authMessage.value = (e as Error).message
+  } finally {
+    authBusy.value = false
+  }
+}
+
+async function disablePassword() {
+  authMessage.value = null
+  if (!authCurrent.value) {
+    authState.value = 'error'
+    authMessage.value = 'Enter your current password to turn off authentication.'
+    return
+  }
+  authBusy.value = true
+  try {
+    await auth.updateSettings({ mode: 'none', current_password: authCurrent.value })
+    clearAuthForm()
+    authState.value = 'saved'
+    authMessage.value = 'Password protection turned off'
+    setTimeout(() => authState.value === 'saved' && (authState.value = 'idle'), 2200)
+  } catch (e) {
+    authState.value = 'error'
+    authMessage.value = (e as Error).message
+  } finally {
+    authBusy.value = false
+  }
 }
 </script>
 
@@ -364,6 +494,28 @@ async function setMetadata(patch: NonNullable<SettingsPatch['metadata']>) {
                   autocomplete="off"
                 />
               </label>
+
+              <div class="flex flex-wrap items-center gap-x-3 gap-y-1 pt-1">
+                <button
+                  type="button"
+                  class="link text-[14px]"
+                  :disabled="aiTests[card.kind].testing || !drafts[card.kind].base_url.trim() || !drafts[card.kind].model.trim()"
+                  @click="testAi(card.kind)"
+                >
+                  {{ aiTests[card.kind].testing ? 'Testing…' : 'Test connection' }}
+                </button>
+                <span
+                  v-if="aiTests[card.kind].result"
+                  class="text-[12px]"
+                  :class="aiTests[card.kind].result!.ok ? 'text-success' : 'text-danger'"
+                  aria-live="polite"
+                >
+                  {{ aiTests[card.kind].result!.message }}
+                  <template v-if="aiTests[card.kind].result!.ok && aiTests[card.kind].result!.latency_ms != null">
+                    ({{ aiTests[card.kind].result!.latency_ms }} ms)
+                  </template>
+                </span>
+              </div>
             </fieldset>
           </div>
 
@@ -505,8 +657,16 @@ async function setMetadata(patch: NonNullable<SettingsPatch['metadata']>) {
             </div>
           </fieldset>
 
-          <div class="mt-5 flex items-center gap-4">
+          <div class="mt-5 flex flex-wrap items-center gap-4">
             <button type="submit" class="btn btn-primary" :disabled="!smtpDirty || smtpState === 'saving'">Save changes</button>
+            <button
+              type="button"
+              class="btn btn-secondary"
+              :disabled="smtpTest.testing || !smtp.host.trim()"
+              @click="testSmtp"
+            >
+              {{ smtpTest.testing ? 'Testing…' : 'Test connection' }}
+            </button>
             <span
               class="text-[13px] transition-opacity duration-200"
               :class="[
@@ -518,6 +678,17 @@ async function setMetadata(patch: NonNullable<SettingsPatch['metadata']>) {
               {{ smtpState === 'error' ? smtpError : 'Saved' }}
             </span>
           </div>
+          <p
+            v-if="smtpTest.result"
+            class="mt-3 text-[13px]"
+            :class="smtpTest.result.ok ? 'text-success' : 'text-danger'"
+            aria-live="polite"
+          >
+            {{ smtpTest.result.message }}
+            <template v-if="smtpTest.result.ok && smtpTest.result.latency_ms != null">
+              ({{ smtpTest.result.latency_ms }} ms)
+            </template>
+          </p>
         </div>
       </form>
 
@@ -593,6 +764,115 @@ async function setMetadata(patch: NonNullable<SettingsPatch['metadata']>) {
               />
             </div>
           </div>
+        </div>
+      </section>
+
+      <section v-if="settings.data && auth.status" id="access" class="settings-section !border-b-0" aria-labelledby="access-h">
+        <div class="section-lead">
+          <h2 id="access-h" class="font-display text-[22px] font-normal">
+            Access
+            <InfoTip
+              label="About access protection"
+              text="Optional single-operator password sign-in with a 30-day HttpOnly session cookie. Can also be forced via ALEXANDRIA_AUTH_MODE."
+            />
+          </h2>
+          <p class="mt-1 text-[13px]" :class="auth.enabled ? 'text-success' : 'text-ink-muted'">
+            {{ auth.enabled ? 'Password protected' : 'No authentication' }}
+          </p>
+        </div>
+
+        <div class="min-w-0 flex-[999_1_420px]">
+          <p v-if="auth.lockedByEnv" class="mb-4 text-[13px] text-ink-muted">
+            Authentication mode is locked to <code class="tabular-nums">{{ auth.status.mode }}</code> by
+            <code>ALEXANDRIA_AUTH_MODE</code>.
+          </p>
+
+          <form
+            v-if="auth.enabled || !auth.lockedByEnv"
+            class="ai-card"
+            @submit.prevent="authDisabling ? disablePassword() : savePassword()"
+          >
+            <div class="flex items-baseline gap-3">
+              <span class="font-display flex-1 text-[18px]">
+                {{ authDisabling ? 'Turn off password protection' : auth.enabled ? 'Change password' : 'Enable password protection' }}
+              </span>
+              <button
+                v-if="auth.enabled && !auth.lockedByEnv"
+                type="button"
+                class="link text-[15px]"
+                @click="(authDisabling = !authDisabling), (authMessage = null)"
+              >
+                {{ authDisabling ? 'Change password instead' : 'Turn off password' }}
+              </button>
+            </div>
+
+            <label v-if="auth.enabled" class="flex flex-col gap-1">
+              <span class="label-caps">Current password</span>
+              <input
+                v-model="authCurrent"
+                type="password"
+                class="field text-[14px]"
+                autocomplete="current-password"
+                required
+              />
+            </label>
+
+            <template v-if="!authDisabling">
+              <div class="grid grid-cols-2 gap-5 max-sm:grid-cols-1">
+                <label class="flex flex-col gap-1">
+                  <span class="label-caps">New password</span>
+                  <input
+                    v-model="authNew"
+                    type="password"
+                    class="field text-[14px]"
+                    placeholder="At least 8 characters"
+                    autocomplete="new-password"
+                    minlength="8"
+                    required
+                  />
+                </label>
+                <label class="flex flex-col gap-1">
+                  <span class="label-caps">Confirm password</span>
+                  <input
+                    v-model="authConfirm"
+                    type="password"
+                    class="field text-[14px]"
+                    placeholder="Repeat password"
+                    autocomplete="new-password"
+                    minlength="8"
+                    required
+                  />
+                </label>
+              </div>
+            </template>
+
+            <div class="flex flex-wrap items-center gap-4 pt-1">
+              <button
+                type="submit"
+                class="btn"
+                :class="authDisabling ? 'btn-secondary' : 'btn-primary'"
+                :disabled="authBusy"
+              >
+                {{
+                  authBusy
+                    ? 'Saving…'
+                    : authDisabling
+                      ? 'Turn off password'
+                      : auth.enabled
+                        ? 'Update password'
+                        : 'Enable password'
+                }}
+              </button>
+              <span
+                v-if="authMessage"
+                class="text-[13px]"
+                :class="authState === 'error' ? 'text-danger' : 'text-ink-muted'"
+                aria-live="polite"
+              >
+                {{ authMessage }}
+              </span>
+            </div>
+          </form>
         </div>
       </section>
     </div>

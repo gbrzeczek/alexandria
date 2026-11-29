@@ -2,6 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { buildTree, useFoldersStore, type FolderNode } from '@/stores/folders'
+import { useAuthStore } from '@/stores/auth'
 import { useJobsStore } from '@/stores/jobs'
 import { useLibrariesStore } from '@/stores/libraries'
 import { readPref, writePref } from '@/lib/storage'
@@ -14,9 +15,16 @@ import RowMenu from './RowMenu.vue'
 
 const route = useRoute()
 const router = useRouter()
+const auth = useAuthStore()
 const libraries = useLibrariesStore()
 const folders = useFoldersStore()
 const jobs = useJobsStore()
+
+async function signOut() {
+  jobs.stop()
+  await auth.logout()
+  router.replace({ name: 'login' })
+}
 
 // Global pages opened directly (Jobs, Settings) fall back to the first library.
 const library = computed(() => libraries.active ?? libraries.items[0] ?? null)
@@ -278,6 +286,12 @@ const isFavorites = computed(() => route.name === 'favorites')
       <RouterLink :to="{ name: 'settings' }" class="nav-link flex-1" :class="{ 'is-active': isSettings }">
         Settings
       </RouterLink>
+    </div>
+    <div v-if="auth.enabled && auth.authenticated" class="nav-row">
+      <span class="nav-dot" />
+      <button type="button" class="nav-link flex-1 text-left" @click="signOut">
+        Sign out
+      </button>
     </div>
 
     <PromptDialog

@@ -13,6 +13,7 @@ from app.core.config import Settings, get_settings
 from app.core.crypto import SecretBox, load_or_create_key
 from app.core.db import Database
 from app.core.migrate import upgrade_to_head
+from app.services import auth as auth_service
 from app.services import enrichment, sending
 from app.services.conversion import JOB_TYPE, ConvertHandler
 from app.services.converter.llm import default_factory
@@ -44,6 +45,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.storage = storage = Storage(settings.files_dir, settings.tmp_dir)
     app.state.secret_box = box = SecretBox(
         load_or_create_key(settings.secret_key, settings.data_dir / ".secret_key")
+    )
+    app.state.login_limiter = auth_service.LoginRateLimiter(
+        max_attempts=settings.auth_rate_limit_max,
+        window_seconds=settings.auth_rate_limit_window_seconds,
     )
     app.state.worker = worker = Worker(
         db,

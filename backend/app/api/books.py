@@ -17,6 +17,7 @@ from app.schemas import (
     EnrichApply,
     EnrichRequest,
     JobDetail,
+    ReadingProgressUpdate,
     SortField,
     UploadResponse,
 )
@@ -128,6 +129,11 @@ def update_book(
     service.update_book(session, book_id, data, worker)
     worker.wake()  # the EPUB write-back runs in the background
     return service.detail(session, book_id)
+
+
+@router.put("/books/{book_id}/progress", response_model=BookOut)
+def update_progress(book_id: int, data: ReadingProgressUpdate, session: SessionDep) -> BookOut:
+    return service.set_progress(session, book_id, data.progress, data.cfi)
 
 
 @router.delete("/books/{book_id}", status_code=status.HTTP_204_NO_CONTENT)

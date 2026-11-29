@@ -15,13 +15,21 @@ const props = withDefaults(
     hasCover?: boolean
     coverVersion?: string | null
     coverColor?: string | null
+    /** Reading progress in [0, 1]; shown as a discrete bar at the bottom edge when > 0. */
+    progress?: number | null
     /** 'duotone': parent controls the colour layer; 'color': always full colour. */
     mode?: 'duotone' | 'color'
     /** Eager for the book page's large cover, lazy in the grid. */
     loading?: 'lazy' | 'eager'
   }>(),
-  { hasCover: false, coverVersion: null, coverColor: null, mode: 'duotone', loading: 'lazy' },
+  { hasCover: false, coverVersion: null, coverColor: null, progress: null, mode: 'duotone', loading: 'lazy' },
 )
+
+const progressFraction = computed(() => {
+  const p = props.progress
+  if (typeof p !== 'number' || !Number.isFinite(p) || p <= 0) return null
+  return Math.min(1, Math.max(0, p))
+})
 
 const style = computed(() => placeholderFor(`${props.title}\u0000${props.author ?? ''}`))
 const failed = ref(false)
@@ -85,6 +93,9 @@ function onLoad() {
         </div>
       </div>
     </template>
+    <div v-if="progressFraction !== null" class="cover-progress" aria-hidden="true">
+      <div class="cover-progress-fill" :style="{ transform: `scaleX(${progressFraction})` }" />
+    </div>
   </div>
 </template>
 
@@ -126,6 +137,21 @@ function onLoad() {
   opacity: var(--cover-color-opacity, 0);
   transition: opacity var(--duration-hover) var(--ease-calm);
   will-change: opacity;
+}
+.cover-progress {
+  position: absolute;
+  inset-inline: 0;
+  bottom: 0;
+  z-index: 2;
+  height: 3px;
+  pointer-events: none;
+  background: rgb(31 27 22 / 0.32);
+}
+.cover-progress-fill {
+  width: 100%;
+  height: 100%;
+  background: var(--color-accent);
+  transform-origin: left center;
 }
 
 .ph {

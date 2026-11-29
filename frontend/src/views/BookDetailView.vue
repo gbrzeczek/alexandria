@@ -356,6 +356,7 @@ function back() {
             :has-cover="summary.has_cover"
             :cover-version="summary.cover_version"
             :cover-color="summary.cover_color"
+            :progress="summary.reading_progress"
             mode="color"
             loading="eager"
           />

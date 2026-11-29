@@ -43,6 +43,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     UV_PYTHON_DOWNLOADS=never \
     ALEXANDRIA_DATA_DIR=/data \
     ALEXANDRIA_STATIC_DIR=/app/static \
+    FORWARDED_ALLOW_IPS="127.0.0.1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16" \
     QT_QPA_PLATFORM=offscreen \
     PATH="/app/backend/.venv/bin:$PATH"
 
@@ -60,4 +61,6 @@ USER alexandria
 
 VOLUME ["/data"]
 EXPOSE 8000
+HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
+    CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health', timeout=4)"]
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers"]

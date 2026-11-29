@@ -6,6 +6,10 @@ class ServiceError(Exception):
         self.message = message
 
 
+class Unauthorized(ServiceError):
+    status_code = 401
+
+
 class NotFound(ServiceError):
     status_code = 404
 

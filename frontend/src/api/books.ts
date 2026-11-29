@@ -34,6 +34,8 @@ export const booksApi = {
 
   get: (id: number, signal?: AbortSignal) => request<BookDetail>('GET', `/books/${id}`, { signal }),
   update: (id: number, body: BookUpdate) => request<BookDetail>('PATCH', `/books/${id}`, { body }),
+  setProgress: (id: number, body: { progress: number | null; cfi: string | null }, keepalive = false) =>
+    request<Book>('PUT', `/books/${id}/progress`, { body, keepalive }),
   remove: (id: number) => request<void>('DELETE', `/books/${id}`),
   copy: (id: number, targetLibraryId: number, targetFolderId: number | null = null) =>
     request<Book>('POST', `/books/${id}/copy`, {

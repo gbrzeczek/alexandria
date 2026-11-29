@@ -148,6 +148,16 @@ class Worker:
         with self._wake:
             self._wake.notify_all()
 
+    def is_healthy(self) -> bool:
+        """True when background worker threads are alive (or disabled with concurrency=0)."""
+        if self.concurrency == 0:
+            return True
+        return (
+            not self._stop.is_set()
+            and len(self._threads) == self.concurrency
+            and all(t.is_alive() for t in self._threads)
+        )
+
     def request_cancel(self, job_id: int) -> None:
         with self._running_lock:
             running = self._running.get(job_id)

@@ -7,6 +7,7 @@ the password lives in ``smtp.password``. ``kindle`` holds the attachment size li
 """
 
 import json
+import time
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -18,6 +19,8 @@ from app.schemas import (
     AIProfileOut,
     AIProfilePatch,
     AISettingsOut,
+    AITestRequest,
+    ConnectionTestOut,
     KindleSettingsOut,
     KindleSettingsPatch,
     MetadataSettingsOut,
@@ -26,6 +29,7 @@ from app.schemas import (
     SettingsPatch,
     SMTPSettingsOut,
     SMTPSettingsPatch,
+    SMTPTestRequest,
 )
 
 AIKind = Literal["text", "vision"]
@@ -274,4 +278,150 @@ def ai_profile(session: Session, box: SecretBox, kind: AIKind) -> AIProfile | No
         base_url=data["base_url"],
         model=data["model"],
         api_key=get_secret(session, box, f"ai.{kind}.api_key"),
+    )
+
+
+_SECURITY_LABELS = {"starttls": "STARTTLS", "ssl": "SSL/TLS", "none": "no encryption"}
+
+
+def test_smtp(
+    session: Session,
+    box: SecretBox,
+    override: SMTPTestRequest | None,
+    smtp_factory: Any,
+) -> ConnectionTestOut:
+    """Test stored SMTP settings (optionally merged with unsaved draft fields)."""
+    from app.services import kindle
+    from app.services.job_base import JobError
+
+    data = dict(_get_json(session, "smtp", {}) or {})
+    password: str | None = None
+    password_unreadable = False
+    try:
+        password = get_secret(session, box, "smtp.password")
+    except SecretError:
+        password_unreadable = True
+
+    if override is not None:
+        fields = override.model_dump(exclude_unset=True)
+        for name in ("host", "port", "security", "username", "from_email"):
+            if name not in fields:
+                continue
+            value = fields[name]
+            if isinstance(value, str):
+                value = value.strip() or None
+            if value is None:
+                data.pop(name, None)
+            else:
+                data[name] = value
+        if "password" in fields:
+            raw = fields["password"] or ""
+            password = raw.strip() or None
+            password_unreadable = False
+
+    if not data.get("host"):
+        return ConnectionTestOut(ok=False, message="Enter an SMTP server first.")
+    if password_unreadable:
+        return ConnectionTestOut(
+            ok=False, message="Stored SMTP password cannot be decrypted; enter it again."
+        )
+
+    security = data.get("security") or "starttls"
+    config = SMTPConfig(
+        host=data["host"],
+        port=int(data.get("port") or DEFAULT_PORTS.get(security, 587)),
+        security=security,
+        username=data.get("username"),
+        password=password,
+        from_email=_smtp_from(data) or "",
+    )
+    started = time.monotonic()
+    try:
+        kindle.test_connection(config, smtp_factory)
+    except JobError as exc:
+        elapsed = int((time.monotonic() - started) * 1000)
+        return ConnectionTestOut(ok=False, message=str(exc), latency_ms=elapsed)
+    elapsed = int((time.monotonic() - started) * 1000)
+    label = _SECURITY_LABELS.get(config.security, config.security)
+    return ConnectionTestOut(
+        ok=True,
+        message=f"Connected to {config.host}:{config.port} ({label})",
+        latency_ms=elapsed,
+    )
+
+
+def test_ai(
+    session: Session,
+    box: SecretBox,
+    req: AITestRequest,
+    llm_factory: Any,
+) -> ConnectionTestOut:
+    """Test a text or vision AI profile (stored or merged with unsaved draft fields)."""
+    from app.services.converter.llm import scrub
+    from app.services.job_base import JobError
+
+    data = dict(_get_json(session, f"ai.{req.kind}", {}) or {})
+    api_key: str | None = None
+    key_unreadable = False
+    try:
+        api_key = get_secret(session, box, f"ai.{req.kind}.api_key")
+    except SecretError:
+        key_unreadable = True
+
+    fields = req.model_dump(exclude_unset=True)
+    for name in ("base_url", "model"):
+        if name not in fields:
+            continue
+        value = (fields[name] or "").strip() or None
+        if value is None:
+            data.pop(name, None)
+        else:
+            data[name] = value
+    if "api_key" in fields:
+        api_key = (fields["api_key"] or "").strip() or None
+        key_unreadable = False
+
+    if not data.get("base_url") or not data.get("model"):
+        return ConnectionTestOut(ok=False, message="Enter both a base URL and a model name first.")
+    if key_unreadable:
+        return ConnectionTestOut(
+            ok=False, message="Stored API key cannot be decrypted; enter it again."
+        )
+
+    profile = AIProfile(
+        kind=req.kind,
+        base_url=data["base_url"],
+        model=data["model"],
+        api_key=api_key,
+    )
+    started = time.monotonic()
+    try:
+        client = llm_factory(profile)
+        client.complete(
+            [{"role": "user", "content": "Reply with OK."}],
+            max_tokens=8,
+            temperature=0.0,
+        )
+    except JobError as exc:
+        elapsed = int((time.monotonic() - started) * 1000)
+        return ConnectionTestOut(
+            ok=False,
+            message=scrub(str(exc), profile.api_key),
+            latency_ms=elapsed,
+            model=profile.model,
+        )
+    except Exception as exc:
+        elapsed = int((time.monotonic() - started) * 1000)
+        return ConnectionTestOut(
+            ok=False,
+            message=scrub(f"Connection test failed: {exc}", profile.api_key)[:300],
+            latency_ms=elapsed,
+            model=profile.model,
+        )
+    elapsed = int((time.monotonic() - started) * 1000)
+    return ConnectionTestOut(
+        ok=True,
+        message=f"Connected to {profile.model}",
+        latency_ms=elapsed,
+        model=profile.model,
     )

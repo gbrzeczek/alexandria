@@ -1,7 +1,6 @@
 <script setup lang="ts">
 // In-app EPUB reader (SPEC §3.6): contents drawer, pages or scroll, text size, Light / Sepia /
-// Dark, and the original PDF side by side for conversion QA. Reader preferences persist per
-// browser; the reading position does not (SPEC §3.5).
+// Dark, reading progress persistence, and the original PDF side by side for conversion QA.
 import ePub, { type Book as EpubBook, type Location, type Rendition } from 'epubjs'
 import {
   DialogContent,
@@ -20,6 +19,7 @@ import { booksApi } from '@/api'
 import AppIcon from '@/components/AppIcon.vue'
 import {
   bookStyles,
+  computeReadingProgress,
   currentEntry,
   flattenToc,
   MAX_SIZE,
@@ -55,6 +55,11 @@ const showPdf = ref(false)
 
 let book: EpubBook | null = null
 let rendition: Rendition | null = null
+let openSeq = 0
+let locationsReady = false
+let pendingSave: { bookId: number; progress: number; cfi: string | null } | null = null
+let saveTimer: ReturnType<typeof setTimeout> | undefined
+const progress = ref<number | null>(null)
 
 const spineIndex = (href: string) => book?.spine.get(href)?.index
 const chapter = computed(() => {
@@ -63,10 +68,57 @@ const chapter = computed(() => {
 })
 const pageLine = computed(() => {
   const loc = location.value
-  if (!loc || prefs.value.flow !== 'paginated') return ''
-  const { page, total } = loc.start.displayed
-  return total > 1 ? `Page ${page} of ${total} in this chapter` : ''
+  const parts: string[] = []
+  if (loc && prefs.value.flow === 'paginated') {
+    const { page, total } = loc.start.displayed
+    if (total > 1) parts.push(`Page ${page} of ${total} in this chapter`)
+  }
+  if (progress.value !== null) {
+    parts.push(`${Math.round(progress.value * 100)}%`)
+  }
+  return parts.join(' · ')
 })
+
+function flushProgress(keepalive = false) {
+  clearTimeout(saveTimer)
+  saveTimer = undefined
+  const payload = pendingSave
+  if (!payload) return
+  pendingSave = null
+  booksApi.setProgress(payload.bookId, { progress: payload.progress, cfi: payload.cfi }, keepalive).catch(() => {})
+}
+
+function recordLocation(loc: Location) {
+  location.value = loc
+  if (!book) return
+  const cfi = loc.start.cfi || null
+  let locationPercentage: number | null = null
+  if (locationsReady && cfi) {
+    try {
+      const pct = book.locations.percentageFromCfi(cfi)
+      if (typeof pct === 'number' && Number.isFinite(pct)) locationPercentage = pct
+    } catch {
+      /* fall back to spine estimate */
+    }
+  }
+  const spineItems = (book.spine as unknown as { spineItems?: unknown[] }).spineItems
+  const p = computeReadingProgress({
+    cfi,
+    spineIndex: loc.start.index,
+    spineLength: spineItems?.length ?? 1,
+    displayedPage: loc.start.displayed?.page,
+    displayedTotal: loc.start.displayed?.total,
+    atStart: loc.atStart,
+    atEnd: loc.atEnd,
+    locationPercentage,
+  })
+  progress.value = p
+  const bookId = id.value
+  books.patchLocal([bookId], { reading_progress: p, reading_cfi: cfi })
+  pendingSave = { bookId, progress: p, cfi }
+  clearTimeout(saveTimer)
+  saveTimer = setTimeout(() => flushProgress(false), 1000)
+}
 
 // --- epub.js ---------------------------------------------------------------------------------
 
@@ -99,7 +151,7 @@ function render(target?: string) {
   rendition.hooks.content.register((contents: { addStylesheet: (href: string) => Promise<boolean> }) =>
     contents.addStylesheet(fontsCss),
   )
-  rendition.on('relocated', (loc: Location) => (location.value = loc))
+  rendition.on('relocated', recordLocation)
   rendition.on('keyup', onKey)
   applyStyles()
   rendition.display(target).catch(() => rendition?.display())
@@ -111,23 +163,43 @@ function currentCfi(): string | undefined {
 }
 
 async function openBook(bookId: number) {
+  flushProgress(false)
+  const seq = ++openSeq
   state.value = 'loading'
   error.value = null
   location.value = null
-  books.fetchDetail(bookId).catch(() => {})
+  locationsReady = false
+  progress.value = summary.value?.reading_progress ?? null
+  const detailPromise = books.fetchDetail(bookId).catch(() => null)
   try {
-    const res = await fetch(booksApi.epubUrl(bookId))
+    const [detail, res] = await Promise.all([detailPromise, fetch(booksApi.epubUrl(bookId))])
+    if (seq !== openSeq) return
     if (!res.ok) throw new Error(res.status === 404 ? 'This book has no EPUB yet.' : `Could not open the EPUB (${res.status})`)
     const data = await res.arrayBuffer()
+    if (seq !== openSeq) return
     book?.destroy()
     book = ePub(data)
     await book.ready
+    if (seq !== openSeq) return
     const nav = await book.loaded.navigation
+    if (seq !== openSeq) return
     toc.value = flattenToc(nav.toc)
+    if (detail?.reading_progress != null) progress.value = detail.reading_progress
     state.value = 'ready'
     await nextTick()
-    render()
+    const savedCfi = detail?.reading_cfi ?? summary.value?.reading_cfi ?? undefined
+    render(savedCfi)
+    const activeBook = book
+    activeBook.locations
+      .generate(1200)
+      .then(() => {
+        if (seq !== openSeq || book !== activeBook) return
+        locationsReady = true
+        if (location.value) recordLocation(location.value)
+      })
+      .catch(() => {})
   } catch (e) {
+    if (seq !== openSeq) return
     state.value = 'error'
     error.value = (e as Error).message || 'Could not open the EPUB'
   }
@@ -169,9 +241,18 @@ function onKey(e: KeyboardEvent) {
   else if (e.key === 'ArrowRight' || e.key === 'PageDown') next()
 }
 
-onMounted(() => window.addEventListener('keyup', onKey))
+function onPageHide() {
+  flushProgress(true)
+}
+
+onMounted(() => {
+  window.addEventListener('keyup', onKey)
+  window.addEventListener('pagehide', onPageHide)
+})
 onBeforeUnmount(() => {
+  flushProgress(true)
   window.removeEventListener('keyup', onKey)
+  window.removeEventListener('pagehide', onPageHide)
   rendition?.destroy()
   book?.destroy()
 })
