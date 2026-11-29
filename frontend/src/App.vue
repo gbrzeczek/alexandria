@@ -34,7 +34,7 @@ onMounted(async () => {
 <template>
   <TooltipProvider :delay-duration="300" :skip-delay-duration="200">
     <div class="app-shell flex min-h-screen">
-      <AppSidebar class="shrink-0" :class="{ 'is-open': ui.navOpen }" />
+      <AppSidebar v-if="!route.meta.fullscreen" class="shrink-0" :class="{ 'is-open': ui.navOpen }" />
       <div
         class="nav-scrim fixed inset-0 z-40 bg-ink/25 md:hidden"
         :class="{ 'is-open': ui.navOpen }"

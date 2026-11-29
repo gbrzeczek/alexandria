@@ -18,6 +18,8 @@ export type IconName =
   | 'arrow-up'
   | 'arrow-down'
   | 'download'
+  | 'book'
+  | 'contents'
 
 withDefaults(defineProps<{ name: IconName; size?: number; filled?: boolean }>(), {
   size: 18,
@@ -56,5 +58,7 @@ withDefaults(defineProps<{ name: IconName; size?: number; filled?: boolean }>(),
     <template v-else-if="name === 'download'"><path d="M12 4v11M7.5 10.5L12 15l4.5-4.5M5 15v3a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-3" /></template>
     <template v-else-if="name === 'arrow-up'"><path d="M12 19V5M6 11l6-6 6 6" /></template>
     <template v-else-if="name === 'arrow-down'"><path d="M12 5v14M6 13l6 6 6-6" /></template>
+    <template v-else-if="name === 'book'"><path d="M12 6.5C10.5 5 8 4.5 4.5 4.5v13c3.5 0 6 .5 7.5 2 1.5-1.5 4-2 7.5-2v-13C16 4.5 13.5 5 12 6.5zM12 6.5v13" /></template>
+    <template v-else-if="name === 'contents'"><path d="M5 7h14M5 12h14M5 17h9" /></template>
   </svg>
 </template>

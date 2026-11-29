@@ -146,12 +146,19 @@ def copy_book(book_id: int, req: CopyRequest, session: SessionDep) -> BookOut:
 
 
 @router.get("/books/{book_id}/files/original")
-def download_original(book_id: int, session: SessionDep, storage: StorageDep) -> FileResponse:
+def download_original(
+    book_id: int, session: SessionDep, storage: StorageDep, inline: bool = False
+) -> FileResponse:
+    """``?inline=true`` lets the browser show it (the reader's side-by-side PDF)."""
     book = service.get(session, book_id)
     path = storage.original_path(book.asset.original_sha256, book.asset.original_format)
     if not path.exists():
         raise NotFound("Original file is missing on disk")
-    return FileResponse(path, filename=book.asset.original_filename)
+    return FileResponse(
+        path,
+        filename=book.asset.original_filename,
+        content_disposition_type="inline" if inline else "attachment",
+    )
 
 
 @router.post(

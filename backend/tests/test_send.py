@@ -521,3 +521,13 @@ def test_attachment_name() -> None:
     assert kindle.attachment_name("Żółw", None) == "Żółw.epub"
     assert len(kindle.attachment_name("x" * 400, None)) == 125
     assert kindle.attachment_name("...", None) == "book.epub"
+
+
+def test_original_can_be_shown_inline(api: Api) -> None:
+    lib = api.library("Domowa")
+    book = api.add_book(lib["id"], "skan.pdf", b"%PDF-1.4 fake")
+    attached = api.c.get(f"{API}/books/{book}/files/original")
+    assert attached.headers["content-disposition"].startswith("attachment")
+    shown = api.c.get(f"{API}/books/{book}/files/original", params={"inline": "true"})
+    assert shown.headers["content-disposition"].startswith("inline")
+    assert shown.headers["content-type"] == "application/pdf"
