@@ -29,10 +29,12 @@ from app.schemas import (
     SortField,
     UploadResult,
 )
+from app.services import conversion, search
 from app.services import folders as folder_service
-from app.services import search
+from app.services import jobs as job_service
 from app.services.errors import Conflict, Invalid, NotFound, NotImplementedYet
 from app.services.storage import StagedFile, Storage, TooLarge
+from app.services.worker import Worker
 
 # Metadata copied when a book is copied into another library.
 _COPY_FIELDS = (
@@ -222,8 +224,12 @@ def ingest(
     stream: BinaryIO,
     folder_id: int | None,
     max_bytes: int,
+    worker: Worker | None = None,
 ) -> UploadResult:
-    """Store one uploaded file and create its ``books`` row (dedupe by SHA-256)."""
+    """Store one uploaded file and create its ``books`` row (dedupe by SHA-256).
+
+    With ``worker``, a new asset's conversion is queued in the same transaction.
+    """
     filename = filename.replace("\\", "/").rsplit("/", 1)[-1] or "untitled"
     fmt = _format_of(filename)
     if fmt is None:
@@ -237,11 +243,15 @@ def ingest(
         return UploadResult(filename=filename, status="rejected", reason="File is empty")
 
     try:
-        return _ingest_staged(session, storage, library_id, filename, fmt, staged, folder_id)
+        return _ingest_staged(
+            session, storage, library_id, filename, fmt, staged, folder_id, worker
+        )
     except IntegrityError:
         # A concurrent upload of the same file won the race; retry against its rows.
         session.rollback()
-        return _ingest_staged(session, storage, library_id, filename, fmt, staged, folder_id)
+        return _ingest_staged(
+            session, storage, library_id, filename, fmt, staged, folder_id, worker
+        )
 
 
 def _ingest_staged(
@@ -252,7 +262,9 @@ def _ingest_staged(
     fmt: str,
     staged: StagedFile,
     folder_id: int | None,
+    worker: Worker | None,
 ) -> UploadResult:
+    new_asset = False
     asset = session.scalar(select(BookAsset).where(BookAsset.original_sha256 == staged.sha256))
     if asset is not None:
         storage.discard(staged)
@@ -277,16 +289,20 @@ def _ingest_staged(
         )
         session.add(asset)
         session.flush()
+        new_asset = True
 
     book = Book(
         library_id=library_id,
         asset_id=asset.id,
         folder_id=folder_id,
         title=title_from_filename(filename),
-        conversion_status="pending",
+        conversion_status=conversion.asset_status(session, asset),
     )
     session.add(book)
     session.flush()
+    if new_asset and worker is not None:
+        conversion.enqueue(session, worker, asset, book_id=book.id)
+        session.refresh(book)
     search.index_books(session, [book.id])
     session.commit()
     return UploadResult(filename=filename, status="added", book=to_out(book))
@@ -360,6 +376,7 @@ def delete_books(session: Session, storage: Storage, book_ids: Iterable[int]) ->
         )
     )
     shas = [a.original_sha256 for a in orphaned]
+    job_service.cancel_for_assets(session, None, [a.id for a in orphaned])
     for asset in orphaned:
         session.delete(asset)
     session.commit()
@@ -372,7 +389,13 @@ def delete_books(session: Session, storage: Storage, book_ids: Iterable[int]) ->
 # --- Bulk ----------------------------------------------------------------------------------
 
 
-def bulk(session: Session, storage: Storage, library_id: int, req: BulkRequest) -> BulkResponse:
+def bulk(
+    session: Session,
+    storage: Storage,
+    library_id: int,
+    req: BulkRequest,
+    worker: Worker | None = None,
+) -> BulkResponse:
     ids = list(dict.fromkeys(req.book_ids))
     books = list(
         session.scalars(select(Book).where(Book.id.in_(ids), Book.library_id == library_id))
@@ -386,6 +409,22 @@ def bulk(session: Session, storage: Storage, library_id: int, req: BulkRequest) 
     match req.action:
         case BulkAction.send:
             raise NotImplementedYet("Send to Kindle arrives in a later milestone")
+        case BulkAction.convert:
+            if worker is None:
+                raise NotImplementedYet("No background worker")
+            seen: set[int] = set()
+            for b in books:
+                if b.asset_id in seen:
+                    continue
+                seen.add(b.asset_id)
+                try:
+                    with session.begin_nested():
+                        conversion.enqueue(session, worker, b.asset, book_id=b.id)
+                except (Conflict, Invalid) as exc:
+                    resp.skipped.append(BulkSkip(book_id=b.id, reason=exc.message))
+                    continue
+                resp.affected.append(b.id)
+            session.commit()
         case BulkAction.move:
             folder_service.get_in_library(session, library_id, req.folder_id)
             now = utcnow()

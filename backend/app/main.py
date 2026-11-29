@@ -10,10 +10,14 @@ from fastapi.staticfiles import StaticFiles
 
 from app.api.router import api_router
 from app.core.config import Settings, get_settings
+from app.core.crypto import SecretBox, load_or_create_key
 from app.core.db import Database
 from app.core.migrate import upgrade_to_head
+from app.services.conversion import JOB_TYPE, ConvertHandler
+from app.services.converter.llm import default_factory
 from app.services.errors import ServiceError
 from app.services.storage import Storage
+from app.services.worker import Worker
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -21,16 +25,34 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        settings.data_dir.mkdir(parents=True, exist_ok=True)
         upgrade_to_head(settings.sqlalchemy_url)
         app.state.storage.ensure_dirs()
-        yield
-        app.state.db.engine.dispose()
+        app.state.worker.start()  # recovers jobs a previous process left running
+        try:
+            yield
+        finally:
+            app.state.worker.stop()
+            app.state.db.engine.dispose()
 
+    settings.data_dir.mkdir(parents=True, exist_ok=True)
     app = FastAPI(title="Alexandria", version="0.1.0", lifespan=lifespan)
     app.state.settings = settings
-    app.state.db = Database(settings.sqlalchemy_url)
-    app.state.storage = Storage(settings.files_dir, settings.tmp_dir)
+    app.state.db = db = Database(settings.sqlalchemy_url)
+    app.state.storage = storage = Storage(settings.files_dir, settings.tmp_dir)
+    app.state.secret_box = box = SecretBox(
+        load_or_create_key(settings.secret_key, settings.data_dir / ".secret_key")
+    )
+    app.state.worker = worker = Worker(
+        db,
+        settings.tmp_dir,
+        concurrency=settings.worker_concurrency,
+        poll_seconds=settings.worker_poll_seconds,
+        max_attempts=settings.job_max_attempts,
+    )
+    app.state.convert_handler = ConvertHandler(
+        db, storage, settings, box, default_factory(settings.ai_request_timeout_seconds)
+    )
+    worker.register(JOB_TYPE, app.state.convert_handler)
 
     @app.exception_handler(ServiceError)
     async def _service_error(_request: Request, exc: ServiceError) -> JSONResponse:

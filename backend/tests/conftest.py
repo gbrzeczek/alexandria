@@ -3,23 +3,42 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app.core.config import Settings
 from app.main import create_app
+from app.services.worker import Worker
 
 API = "/api/v1"
 
 
 @pytest.fixture
 def settings(tmp_path: Path) -> Settings:
-    return Settings(data_dir=tmp_path / "data", static_dir=None, max_upload_bytes=1024 * 1024)
+    # worker_concurrency=0: no background threads; tests run jobs with ``app.state.worker.drain()``.
+    return Settings(
+        data_dir=tmp_path / "data",
+        static_dir=None,
+        max_upload_bytes=1024 * 1024,
+        worker_concurrency=0,
+        calibre_bin="ebook-convert-not-installed",
+    )
 
 
 @pytest.fixture
-def client(settings: Settings) -> Iterator[TestClient]:
-    with TestClient(create_app(settings)) as c:
+def app(settings: Settings) -> FastAPI:
+    return create_app(settings)
+
+
+@pytest.fixture
+def client(app: FastAPI) -> Iterator[TestClient]:
+    with TestClient(app) as c:
         yield c
+
+
+@pytest.fixture
+def worker(app: FastAPI, client: TestClient) -> Worker:
+    return app.state.worker
 
 
 class Api:

@@ -12,12 +12,22 @@ if config.config_file_name and config.attributes.get("configure_logger", True):
 target_metadata = Base.metadata
 
 
+def _include_object(obj, name, type_, reflected, compare_to):  # type: ignore[no-untyped-def]
+    # books_fts* is an FTS5 virtual table managed by hand in 0001; never autogenerate it.
+    return not (type_ == "table" and name and name.startswith("books_fts"))
+
+
 def _url() -> str:
     return config.get_main_option("sqlalchemy.url") or get_settings().sqlalchemy_url
 
 
 def run_migrations_offline() -> None:
-    context.configure(url=_url(), target_metadata=target_metadata, render_as_batch=True)
+    context.configure(
+        url=_url(),
+        target_metadata=target_metadata,
+        render_as_batch=True,
+        include_object=_include_object,
+    )
     with context.begin_transaction():
         context.run_migrations()
 
@@ -26,7 +36,10 @@ def run_migrations_online() -> None:
     engine = make_engine(_url())
     with engine.connect() as connection:
         context.configure(
-            connection=connection, target_metadata=target_metadata, render_as_batch=True
+            connection=connection,
+            target_metadata=target_metadata,
+            render_as_batch=True,
+            include_object=_include_object,
         )
         with context.begin_transaction():
             context.run_migrations()

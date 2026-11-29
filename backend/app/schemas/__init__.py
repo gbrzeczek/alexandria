@@ -168,6 +168,7 @@ class BulkAction(StrEnum):
     favorite = "favorite"
     unfavorite = "unfavorite"
     send = "send"
+    convert = "convert"
     delete = "delete"
 
 
@@ -190,3 +191,108 @@ class BulkResponse(BaseModel):
     affected: list[int]
     created: list[int] = []
     skipped: list[BulkSkip] = []
+
+
+# --- Jobs ----------------------------------------------------------------------------------
+
+
+class JobStatus(StrEnum):
+    queued = "queued"
+    running = "running"
+    succeeded = "succeeded"
+    failed = "failed"
+    cancelled = "cancelled"
+
+
+ACTIVE_JOB_STATUSES = (JobStatus.queued, JobStatus.running)
+
+
+class ConvertMode(StrEnum):
+    auto = "auto"
+    calibre = "calibre"
+    ai_structured = "ai_structured"
+    ai_agentic = "ai_agentic"
+
+
+class ConvertRequest(BaseModel):
+    mode: ConvertMode = ConvertMode.auto
+    model: str | None = Field(default=None, max_length=200, description="Override the model name")
+    time_limit_minutes: int | None = Field(default=None, ge=1, le=240)
+
+
+class JobOut(BaseModel):
+    id: int
+    type: str
+    status: JobStatus
+    progress: float
+    progress_message: str | None
+    error_message: str | None
+    payload: dict[str, object]
+    asset_id: int | None
+    book_id: int | None
+    book_ids: list[int] = []
+    title: str | None = None
+    author: str | None = None
+    format: str | None = None
+    attempts: int
+    cancel_requested: bool
+    created_at: datetime
+    started_at: datetime | None
+    finished_at: datetime | None
+
+
+class JobDetail(JobOut):
+    log_text: str
+
+
+class JobPage(BaseModel):
+    items: list[JobOut]
+    total: int
+    active: int
+
+
+# --- Settings ------------------------------------------------------------------------------
+
+
+class AIProfileOut(BaseModel):
+    base_url: str | None = None
+    model: str | None = None
+    api_key_set: bool = False
+    api_key_hint: str | None = None
+    configured: bool = False
+
+
+class AISettingsOut(BaseModel):
+    text: AIProfileOut
+    vision: AIProfileOut
+
+
+class SettingsOut(BaseModel):
+    ai: AISettingsOut
+
+
+class AIProfilePatch(BaseModel):
+    """Omit a field to keep it; send ``null`` or ``""`` to clear it."""
+
+    base_url: str | None = Field(default=None, max_length=500)
+    model: str | None = Field(default=None, max_length=200)
+    api_key: str | None = Field(default=None, max_length=1000)
+
+    @field_validator("base_url")
+    @classmethod
+    def _url(cls, v: str | None) -> str | None:
+        if v is None or not v.strip():
+            return None
+        v = v.strip().rstrip("/")
+        if not v.startswith(("http://", "https://")):
+            raise ValueError("base_url must start with http:// or https://")
+        return v
+
+
+class AISettingsPatch(BaseModel):
+    text: AIProfilePatch | None = None
+    vision: AIProfilePatch | None = None
+
+
+class SettingsPatch(BaseModel):
+    ai: AISettingsPatch | None = None

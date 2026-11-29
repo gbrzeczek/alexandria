@@ -15,6 +15,24 @@ class Settings(BaseSettings):
     database_url: str | None = None
     static_dir: Path | None = None
     max_upload_bytes: int = 512 * 1024 * 1024
+    # Fernet key for secrets at rest; auto-generated into <data>/.secret_key when unset.
+    secret_key: str | None = None
+
+    # Background worker (SPEC §3.3). 0 disables the background threads (tests drain manually).
+    worker_concurrency: int = 1
+    worker_poll_seconds: float = 1.0
+    job_max_attempts: int = 3
+
+    # Conversion
+    calibre_bin: str = "ebook-convert"
+    calibre_timeout_seconds: int = 900
+    ai_request_timeout_seconds: float = 180.0
+    ai_max_tokens_per_job: int = 2_000_000
+    ai_text_chunk_chars: int = 12_000
+    ai_vision_batch_pages: int = 4
+    agentic_max_iterations: int = 6
+    agentic_run_timeout_seconds: int = 300
+    agentic_default_time_limit_minutes: int = 20
 
     @property
     def files_dir(self) -> Path:
