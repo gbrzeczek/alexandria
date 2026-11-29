@@ -36,7 +36,7 @@ Target runtime: single Docker container on modest home-server hardware (e.g., In
 - `libraries` is a first-class entity with a quick switcher in the UI.
 - Each library maintains its own:
   - Nested folder hierarchy
-  - Book entries (metadata overrides, favorites, reading status, reading position)
+  - Book entries (metadata overrides, favorites)
   - Default Kindle target(s)
   - Optional watched inbox folder path
 - **Copy to library:** Users can copy a book into another library; the new `books` row references the same underlying `book_assets` row without duplicating files or re-running conversion.
@@ -83,9 +83,17 @@ Target runtime: single Docker container on modest home-server hardware (e.g., In
 
 ### 3.5 Organization, Search & Sorting
 - **Folders:** Nested virtual folder tree per library (`parent_id` self-reference); drag-and-drop or action menu to move books/folders.
-- **Favorites & status:** Per-book `is_favorite` boolean and `reading_status` (`unread`, `reading`, `finished`).
+- **Favorites:** Per-book `is_favorite` boolean.
+- **No reading progress:** Alexandria does not track reading status or position. Amazon offers no public API to sync Kindle reading progress, and a manually maintained status is not worth the UI weight. Revisit only if a reliable sync source appears.
 - **Sorting:** Date added (`created_at`), title, author, publication year, and last sent date.
-- **Filtering:** By folder, favorites only, format, conversion status, reading status, sent/unsent.
+- **Grouping (optional view setting):** Group the grid by date added into sections (Today, This week, then one section per month, e.g. "November 2026"). Only available when sorting by date added; grouping is computed client-side from `created_at` in the operator's local time zone, and section headers stay sticky while scrolling.
+- **Multi-selection:** Books are selectable for bulk actions:
+  - Shift+drag anywhere on the grid draws a marquee (a Shift+press that doesn't move past 4px is treated as Shift+click); every cover it touches is selected live as the marquee moves (hit-testing against cached cover rects, updated once per animation frame), and the grid auto-scrolls when dragging near the top/bottom edge.
+  - Selected covers return to full color with an oxblood ring and a check badge; once anything is selected, the other covers show empty check circles. When grouped by date, each section header offers "Select" for that section.
+  - Cmd/Ctrl+click toggles one book, Shift+click selects a range, Cmd/Ctrl+A selects all visible books, Esc clears.
+  - Shift+Cmd/Ctrl+drag adds to the existing selection instead of replacing it.
+  - While a selection exists, a floating action bar offers: Send to Kindle, Move to folder, Copy to library, Favorite, Delete. Bulk actions are enqueued as jobs where they touch the worker (send, convert).
+- **Filtering:** By folder, favorites only, format, language, tag/series, conversion status, sent/unsent. Filters live behind a filter control, not as top-level chips.
 - **Search:** SQLite FTS5 index over `title`, `author`, `series`, `isbn`, `original_filename`, and `notes`.
 
 ### 3.6 In-App EPUB Reader
@@ -94,7 +102,6 @@ Target runtime: single Docker container on modest home-server hardware (e.g., In
   - Table of contents drawer
   - Paginated and scrolled reading modes
   - Adjustable font size and Light / Sepia / Dark themes
-  - Persistent reading position (`reading_cfi`) saved per book
   - Quick view toggle to open `original.pdf` (when applicable) for side-by-side conversion QA
 
 ### 3.7 Send to Kindle & Delivery History
@@ -114,6 +121,39 @@ Target runtime: single Docker container on modest home-server hardware (e.g., In
   - On first launch, a setup screen lets the operator either **enable password auth** (set a single password, stored hashed with `argon2`/`scrypt` in SQLite) or explicitly choose **no authentication** (for private Tailscale/LAN-only deployments). Can be changed later in Settings or overridden via `ALEXANDRIA_AUTH_MODE` (`password` | `none`).
   - When enabled: `POST /api/v1/auth/login` sets an `HttpOnly`, `SameSite=Lax` signed session cookie (30-day TTL) with IP rate-limiting on login attempts. All `/api/v1/*` routes except `/health`, `/auth/status`, `/auth/setup`, and `/auth/login` require a valid session.
 
+### 3.9 Visual Design
+- **Direction:** Editorial and bookish, minimal chrome; the covers are the content. Hairlines and whitespace instead of boxes and shadows.
+- **Palette ("Parchment + Oxblood"):**
+  | Token | Value | Use |
+  |---|---|---|
+  | `ground` | `#F3EADA` | Page background (parchment) |
+  | `ground-sunk` | `#EBDFC9` | Sidebar |
+  | `line` | `#DDCFB6` | Hairlines, dividers |
+  | `ink` | `#1F1B16` | Primary text |
+  | `ink-muted` | `#6F6556` | Secondary text, inactive nav (4.8:1 on ground) |
+  | `accent` | `#7F2A33` | Oxblood: primary button, wordmark, active marker, icons |
+  | `accent-hover` | `#6A2029` | Primary button hover |
+  | `on-accent` | `#FBF5EC` | Text on oxblood |
+  | `danger` | `#C0392B` | Errors (kept distinct from oxblood) |
+- **Accent amount ("Balanced"):** Oxblood for the wordmark, toolbar icons, the active nav dot, the single primary action per view, and a hairline under the page title. Never for large surfaces.
+- **Covers:** At rest, covers render as an oxblood duotone (a static CSS filter on `cover.webp`, e.g. `grayscale(1) sepia(1) hue-rotate(-28deg) saturate(1.6) contrast(.9) brightness(.92)`). On hover/focus the cover returns to full color by fading in an unfiltered copy stacked on top (opacity only; never animate `filter` itself), lifts 2px, and an ink overlay slides up with title, author and quick actions (read, favorite, send). On touch devices the first tap reveals the overlay and the second opens the book.
+- **Typography:** Three faces, each with one job. All are free on Google Fonts and cover Polish diacritics; self-host them (WOFF2, subset to Latin + Latin Extended) so the app works offline and text doesn't jump when fonts load.
+  - **EB Garamond** (display serif): wordmark, page and book titles, author names, italic links and tags. It has a small x-height, so set it about 10–15% larger than a typical text face (or use `font-size-adjust: .46`).
+  - **Literata** (reading serif): long reading text, i.e. the in-app reader and book descriptions.
+  - **Instrument Sans** (UI sans): controls, labels, metadata and numbers. Section labels are small-caps style (uppercase, `letter-spacing: .08em`, 11px).
+- **Controls:** 2px corners; primary = oxblood fill; secondary = hairline outline; links = italic serif with an underline that draws in on hover; text fields = bottom hairline only.
+- **Helper text:** Explanations, technical details and hints (protocols, where data came from, what an action does behind the scenes) live in tooltips behind a small ⓘ button, not inline. Tooltips open on hover after ~300 ms and on keyboard focus immediately, close on Esc, and never hold information needed to finish a task. Error and status messages stay inline.
+- **Motion and responsiveness:** Smooth and calm, never laggy.
+  - Feedback within one frame: hover, press and selection states change instantly; nothing waits on the network to look pressed (optimistic UI, then reconcile).
+  - Durations: 120 ms for color/hover, 160–240 ms for overlays, popovers and panels, up to 320 ms for page transitions. One easing curve, `cubic-bezier(.2,.7,.2,1)`; exits are faster than entrances.
+  - Animate only `transform` and `opacity` (compositor-only). No animated `filter`, `box-shadow`, `width/height` or layout properties on lists or grids.
+  - Route changes use the View Transitions API (Vue Router hook), crossfading the content area and morphing the clicked cover into the book-detail cover; the sidebar stays put. Fall back to an instant switch where unsupported.
+  - Scrolling is native: no scroll-jacking, smooth scrolling only for in-page anchors and "scroll to top", scroll position restored on Back.
+  - Large libraries stay at 60 fps: virtualize the grid beyond ~200 covers, lazy-load covers with `loading="lazy"` + `decoding="async"` and a dominant-color placeholder, use `content-visibility: auto` for offscreen sections, and debounce search input (~120 ms) while showing the previous results.
+  - Prefetch book detail data on cover hover/focus so opening a book feels instant.
+  - Respect `prefers-reduced-motion`: replace movement with short opacity fades or none.
+- **Component base:** Headless primitives (Reka UI or Ark UI) styled with the tokens above; no off-the-shelf themed component kit.
+
 ---
 
 ## 4. Data Model (SQLite)
@@ -123,7 +163,7 @@ Target runtime: single Docker container on modest home-server hardware (e.g., In
 | `libraries` | `id`, `name`, `slug` (UNIQUE), `default_kindle_target_id`, `inbox_path`, `created_at` | First-class workspace switcher |
 | `folders` | `id`, `library_id` (FK), `parent_id` (FK self, nullable), `name`, `created_at` | Unique `(library_id, parent_id, name)` |
 | `book_assets` | `id`, `original_sha256` (UNIQUE), `original_filename`, `original_format`, `original_size_bytes`, `epub_ready`, `epub_size_bytes`, `cover_path`, `created_at` | Content-addressed files on disk |
-| `books` | `id`, `library_id` (FK), `asset_id` (FK), `folder_id` (FK, nullable), `title`, `author`, `series`, `series_index`, `language`, `isbn`, `published_year`, `description`, `notes`, `is_favorite`, `reading_status`, `reading_cfi`, `conversion_status`, `created_at`, `updated_at` | Unique `(library_id, asset_id)` |
+| `books` | `id`, `library_id` (FK), `asset_id` (FK), `folder_id` (FK, nullable), `title`, `author`, `series`, `series_index`, `language`, `isbn`, `published_year`, `description`, `notes`, `is_favorite`, `conversion_status`, `created_at`, `updated_at` | Unique `(library_id, asset_id)` |
 | `books_fts` | Virtual FTS5 table indexing `title`, `author`, `series`, `isbn`, `notes` | Synced via SQLite triggers or service layer |
 | `kindle_targets` | `id`, `name`, `email`, `created_at` | Reusable across libraries |
 | `send_logs` | `id`, `book_id` (FK), `kindle_target_id` (FK), `sent_at`, `file_size_bytes`, `status`, `error_message` | Tracks all Send-to-Kindle attempts |
@@ -138,9 +178,10 @@ Target runtime: single Docker container on modest home-server hardware (e.g., In
 - **Libraries:** `GET /libraries`, `POST /libraries`, `PATCH /libraries/{id}`, `DELETE /libraries/{id}`
 - **Folders:** `GET /libraries/{id}/folders`, `POST /libraries/{id}/folders`, `PATCH /folders/{id}`, `DELETE /folders/{id}`
 - **Books:**
-  - `GET /libraries/{id}/books` (query: `folder_id`, `q`, `favorite`, `status`, `sort`, `order`, `page`, `limit`)
+  - `GET /libraries/{id}/books` (query: `folder_id`, `q`, `favorite`, `format`, `conversion_status`, `sort`, `order`, `page`, `limit`)
   - `POST /libraries/{id}/books/upload` (multipart file upload + optional `folder_id`)
   - `GET /books/{id}`, `PATCH /books/{id}`, `DELETE /books/{id}`
+  - `POST /libraries/{id}/books/bulk` (`book_ids`, `action`: `move` | `copy` | `favorite` | `unfavorite` | `send` | `delete`, plus action params such as `folder_id`, `target_library_id`, `kindle_target_id`)
   - `POST /books/{id}/copy` (`target_library_id`, optional `target_folder_id`)
   - `PUT /books/{id}/cover` (file upload or image URL)
   - `GET /books/{id}/files/epub`, `GET /books/{id}/files/original`, `GET /books/{id}/files/cover`
