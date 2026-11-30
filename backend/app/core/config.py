@@ -24,6 +24,7 @@ class Settings(BaseSettings):
     worker_concurrency: int = 1
     worker_poll_seconds: float = 1.0
     job_max_attempts: int = 3
+    trash_retention_days: int = 14
 
     # Conversion
     calibre_bin: str = "ebook-convert"

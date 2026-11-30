@@ -127,6 +127,7 @@ class Book(Base):
     conversion_status: Mapped[str] = mapped_column(String(32), default="pending")
     # Where the file came from when Discover fetched it (``gutenberg:1342``); null for uploads.
     source_ref: Mapped[str | None] = mapped_column(String(200), index=True)
+    deleted_at: Mapped[datetime | None] = mapped_column(UTCDateTime, index=True)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, index=True)
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, onupdate=utcnow)
 

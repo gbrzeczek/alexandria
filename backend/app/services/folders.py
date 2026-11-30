@@ -29,7 +29,11 @@ def list_for_library(session: Session, library_id: int) -> list[FolderOut]:
     counts = dict(
         session.execute(
             select(Book.folder_id, func.count(Book.id))
-            .where(Book.library_id == library_id, Book.folder_id.is_not(None))
+            .where(
+                Book.library_id == library_id,
+                Book.folder_id.is_not(None),
+                Book.deleted_at.is_(None),
+            )
             .group_by(Book.folder_id)
         ).all()
     )

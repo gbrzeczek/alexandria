@@ -24,6 +24,7 @@ from app.services.discover.fetch import FETCH, FetchHandler
 from app.services.errors import ServiceError
 from app.services.metadata.http import PoliteClient
 from app.services.storage import Storage
+from app.services.trash import TrashScheduler
 from app.services.worker import Lanes, Worker
 
 
@@ -36,12 +37,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.storage.ensure_dirs()
         app.state.worker.start()  # recovers jobs a previous process left running
         app.state.fetch_worker.start()
+        if settings.worker_concurrency > 0:
+            app.state.trash_scheduler.start()
         if settings.fetch_concurrency > 0:
             app.state.discover_scheduler.start()
         try:
             yield
         finally:
             app.state.discover_scheduler.stop()
+            app.state.trash_scheduler.stop()
             app.state.fetch_worker.stop()
             app.state.worker.stop()
             app.state.metadata_http.close()
@@ -103,6 +107,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.lanes = Lanes(worker, fetch_worker)
     app.state.discover_scheduler = Scheduler(
         db, fetch_worker, timedelta(days=settings.discover_sync_interval_days)
+    )
+    app.state.trash_scheduler = TrashScheduler(
+        db, storage, timedelta(days=settings.trash_retention_days)
     )
 
     @app.exception_handler(ServiceError)

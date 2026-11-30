@@ -6,6 +6,7 @@ An asset's files are only removed once no ``books`` row references it any more.
 
 from collections.abc import Iterable
 from dataclasses import dataclass
+from datetime import timedelta
 from typing import BinaryIO
 
 from sqlalchemy import Select, func, select, text
@@ -96,15 +97,16 @@ def to_out(book: Book, last_sent_at=None, sends=None) -> BookOut:  # type: ignor
         cover_version=book.asset.cover_version,
         created_at=book.created_at,
         updated_at=book.updated_at,
+        deleted_at=book.deleted_at,
         last_sent_at=last_sent_at,
         epub_size_bytes=book.asset.epub_size_bytes if book.asset.epub_ready else None,
         sends=sends or [],
     )
 
 
-def get(session: Session, book_id: int) -> Book:
+def get(session: Session, book_id: int, *, include_deleted: bool = False) -> Book:
     book = session.get(Book, book_id)
-    if book is None:
+    if book is None or (not include_deleted and book.deleted_at is not None):
         raise NotFound("Book not found")
     return book
 
@@ -119,7 +121,7 @@ def detail(session: Session, book_id: int) -> BookDetail:
     siblings = session.execute(
         select(Book.id, Library.id, Library.name, Library.slug)
         .join(Library, Library.id == Book.library_id)
-        .where(Book.asset_id == book.asset_id, Book.id != book.id)
+        .where(Book.asset_id == book.asset_id, Book.id != book.id, Book.deleted_at.is_(None))
         .order_by(Library.name)
     ).all()
     base = to_out(book, last_sent, sending.badges(session, [book.id]).get(book.id))
@@ -169,7 +171,7 @@ def list_books(session: Session, library_id: int, query: BookQuery) -> tuple[lis
         select(Book, last_sent.c.last_sent_at)
         .join(BookAsset, BookAsset.id == Book.asset_id)
         .outerjoin(last_sent, last_sent.c.book_id == Book.id)
-        .where(Book.library_id == library_id)
+        .where(Book.library_id == library_id, Book.deleted_at.is_(None))
     )
     if query.folder_id is not None:
         folder_service.get_in_library(session, library_id, query.folder_id)
@@ -226,6 +228,22 @@ def list_books(session: Session, library_id: int, query: BookQuery) -> tuple[lis
     rows = session.execute(stmt).all()
     sends = sending.badges(session, [book.id for book, _ in rows])
     return [to_out(book, sent_at, sends.get(book.id)) for book, sent_at in rows], total
+
+
+def list_trash(
+    session: Session, library_id: int, *, page: int = 1, limit: int = 100
+) -> tuple[list[BookOut], int]:
+    """List soft-deleted books in a library, newest deletions first."""
+    base = select(Book).where(Book.library_id == library_id, Book.deleted_at.is_not(None))
+    total = session.scalar(select(func.count()).select_from(base.subquery())) or 0
+    rows = list(
+        session.scalars(
+            base.order_by(Book.deleted_at.desc(), Book.id.desc())
+            .offset((page - 1) * limit)
+            .limit(limit)
+        )
+    )
+    return [to_out(book) for book in rows], total
 
 
 # --- Upload --------------------------------------------------------------------------------
@@ -328,12 +346,25 @@ def _ingest_staged(
             select(Book).where(Book.library_id == library_id, Book.asset_id == asset.id)
         )
         if existing is not None:
-            return UploadResult(
-                filename=filename,
-                status="skipped",
-                reason="Already in this library",
-                existing_book_id=existing.id,
-            )
+            if existing.deleted_at is None:
+                return UploadResult(
+                    filename=filename,
+                    status="skipped",
+                    reason="Already in this library",
+                    existing_book_id=existing.id,
+                )
+            # Re-uploading a file that is sitting in this library's trash restores it cleanly.
+            existing.deleted_at = None
+            existing.folder_id = folder_id
+            existing.updated_at = utcnow()
+            if seed is not None:
+                apply_auto(existing, seed.meta, seed.source)
+                if not existing.source_ref and seed.source_ref:
+                    existing.source_ref = seed.source_ref
+            session.flush()
+            search.index_books(session, [existing.id])
+            session.commit()
+            return UploadResult(filename=filename, status="added", book=to_out(existing))
     else:
         storage.commit(staged, fmt)
         asset = BookAsset(
@@ -438,11 +469,18 @@ def copy_to_library(
     if session.get(Library, target_library_id) is None:
         raise NotFound("Target library not found")
     folder_service.get_in_library(session, target_library_id, target_folder_id)
-    exists = session.scalar(
-        select(Book.id).where(Book.library_id == target_library_id, Book.asset_id == book.asset_id)
+    existing = session.scalar(
+        select(Book).where(Book.library_id == target_library_id, Book.asset_id == book.asset_id)
     )
-    if exists is not None:
-        raise Conflict("Already in the target library")
+    if existing is not None:
+        if existing.deleted_at is None:
+            raise Conflict("Already in the target library")
+        existing.deleted_at = None
+        existing.folder_id = target_folder_id
+        existing.updated_at = utcnow()
+        session.flush()
+        search.index_books(session, [existing.id])
+        return existing
     clone = Book(
         library_id=target_library_id,
         asset_id=book.asset_id,
@@ -455,14 +493,71 @@ def copy_to_library(
     return clone
 
 
-def delete_books(session: Session, storage: Storage, book_ids: Iterable[int]) -> list[int]:
-    """Delete ``books`` rows, then remove any asset that no other row references."""
+def soft_delete_books(
+    session: Session, book_ids: Iterable[int], worker: Worker | None = None
+) -> list[int]:
+    """Move active ``books`` rows to trash. Assets and files stay intact for the recovery window."""
+    books = list(
+        session.scalars(select(Book).where(Book.id.in_(list(book_ids)), Book.deleted_at.is_(None)))
+    )
+    if not books:
+        return []
+    deleted = [b.id for b in books]
+    asset_ids = {b.asset_id for b in books}
+    now = utcnow()
+    for b in books:
+        b.deleted_at = now
+        b.updated_at = now
+    session.flush()
+    search.unindex_books(session, deleted)
+    job_service.cancel_for_books(session, worker, deleted)
+    # Cancel asset-wide jobs (conversion) only if no active book still references the asset.
+    inactive_assets = list(
+        session.scalars(
+            select(BookAsset.id).where(
+                BookAsset.id.in_(asset_ids),
+                ~select(Book.id)
+                .where(Book.asset_id == BookAsset.id, Book.deleted_at.is_(None))
+                .exists(),
+            )
+        )
+    )
+    job_service.cancel_for_assets(session, worker, inactive_assets)
+    session.commit()
+    return deleted
+
+
+def restore_books(session: Session, book_ids: Iterable[int]) -> list[int]:
+    """Recover soft-deleted books back into their library."""
+    books = list(
+        session.scalars(
+            select(Book).where(Book.id.in_(list(book_ids)), Book.deleted_at.is_not(None))
+        )
+    )
+    if not books:
+        return []
+    restored = [b.id for b in books]
+    now = utcnow()
+    for b in books:
+        b.deleted_at = None
+        b.updated_at = now
+    session.flush()
+    search.index_books(session, restored)
+    session.commit()
+    return restored
+
+
+def purge_books(
+    session: Session, storage: Storage, book_ids: Iterable[int], worker: Worker | None = None
+) -> list[int]:
+    """Permanently delete ``books`` rows, then remove any asset that no other row references."""
     books = list(session.scalars(select(Book).where(Book.id.in_(list(book_ids)))))
     if not books:
         return []
     deleted = [b.id for b in books]
     asset_ids = {b.asset_id for b in books}
     search.unindex_books(session, deleted)
+    job_service.cancel_for_books(session, worker, deleted)
     for b in books:
         session.delete(b)
     session.flush()
@@ -476,7 +571,7 @@ def delete_books(session: Session, storage: Storage, book_ids: Iterable[int]) ->
         )
     )
     shas = [a.original_sha256 for a in orphaned]
-    job_service.cancel_for_assets(session, None, [a.id for a in orphaned])
+    job_service.cancel_for_assets(session, worker, [a.id for a in orphaned])
     for asset in orphaned:
         session.delete(asset)
     session.commit()
@@ -484,6 +579,35 @@ def delete_books(session: Session, storage: Storage, book_ids: Iterable[int]) ->
     for sha in shas:
         storage.remove_asset(sha)
     return deleted
+
+
+def empty_trash(
+    session: Session, storage: Storage, library_id: int, worker: Worker | None = None
+) -> list[int]:
+    """Permanently purge all trashed books in ``library_id``."""
+    ids = list(
+        session.scalars(
+            select(Book.id).where(Book.library_id == library_id, Book.deleted_at.is_not(None))
+        )
+    )
+    return purge_books(session, storage, ids, worker)
+
+
+def purge_expired_trash(
+    session: Session, storage: Storage, retention: timedelta, worker: Worker | None = None
+) -> list[int]:
+    """Permanently purge all trashed books older than ``retention`` across all libraries."""
+    cutoff = utcnow() - retention
+    ids = list(
+        session.scalars(
+            select(Book.id).where(Book.deleted_at.is_not(None), Book.deleted_at <= cutoff)
+        )
+    )
+    return purge_books(session, storage, ids, worker)
+
+
+# Keep delete_books as an alias for permanent removal (e.g. library deletion).
+delete_books = purge_books
 
 
 # --- Bulk ----------------------------------------------------------------------------------
@@ -498,8 +622,15 @@ def bulk(
     box: SecretBox | None = None,
 ) -> BulkResponse:
     ids = list(dict.fromkeys(req.book_ids))
+    is_trash_action = req.action in (BulkAction.restore, BulkAction.purge)
     books = list(
-        session.scalars(select(Book).where(Book.id.in_(ids), Book.library_id == library_id))
+        session.scalars(
+            select(Book).where(
+                Book.id.in_(ids),
+                Book.library_id == library_id,
+                Book.deleted_at.is_not(None) if is_trash_action else Book.deleted_at.is_(None),
+            )
+        )
     )
     found = {b.id for b in books}
     missing = [i for i in ids if i not in found]
@@ -597,5 +728,9 @@ def bulk(
                 resp.created.append(clone.id)
             session.commit()
         case BulkAction.delete:
-            resp.affected = delete_books(session, storage, ids)
+            resp.affected = soft_delete_books(session, ids, worker)
+        case BulkAction.restore:
+            resp.affected = restore_books(session, ids)
+        case BulkAction.purge:
+            resp.affected = purge_books(session, storage, ids, worker)
     return resp

@@ -84,6 +84,13 @@ def test_bulk_delete_keeps_assets_referenced_elsewhere(api: Api, settings: Setti
     r = api.bulk(a["id"], book_ids=[shared, alone], action="delete")
     assert r.status_code == 200 and sorted(r.json()["affected"]) == sorted([shared, alone])
     assert api.books(a["id"]) == []
+    # Soft delete keeps both assets on disk during the recovery window.
+    assert (settings.files_dir / shared_sha / "original.epub").exists()
+    assert (settings.files_dir / alone_sha / "original.epub").exists()
+
+    # Permanently purging from trash keeps shared assets and removes orphaned ones.
+    r = api.bulk(a["id"], book_ids=[shared, alone], action="purge")
+    assert r.status_code == 200 and sorted(r.json()["affected"]) == sorted([shared, alone])
     # Still referenced by the copy in "Praca": files and asset stay.
     assert (settings.files_dir / shared_sha / "original.epub").exists()
     (copy,) = api.books(b["id"])
@@ -91,8 +98,8 @@ def test_bulk_delete_keeps_assets_referenced_elsewhere(api: Api, settings: Setti
     # Orphaned asset: removed from disk.
     assert not (settings.files_dir / alone_sha).exists()
 
-    # Deleting the last reference removes the asset too.
-    api.c.delete(f"{API}/books/{copy['id']}")
+    # Permanently deleting the last reference removes the asset too.
+    api.c.delete(f"{API}/books/{copy['id']}", params={"permanent": True})
     assert not (settings.files_dir / shared_sha).exists()
     # Re-uploading the file afterwards works and recreates the asset.
     (res,) = api.upload(a["id"], ("shared.epub", b"shared-bytes" * 4))

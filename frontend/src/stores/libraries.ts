@@ -56,6 +56,12 @@ export const useLibrariesStore = defineStore('libraries', () => {
     )
   }
 
+  function adjustTrashCount(id: number, delta: number) {
+    items.value = items.value.map((l) =>
+      l.id === id ? { ...l, trash_count: Math.max(0, l.trash_count + delta) } : l,
+    )
+  }
+
   return {
     items,
     loaded,
@@ -70,5 +76,6 @@ export const useLibrariesStore = defineStore('libraries', () => {
     setDefaultKindle,
     remove,
     adjustCount,
+    adjustTrashCount,
   }
 })

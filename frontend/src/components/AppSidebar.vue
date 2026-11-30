@@ -178,6 +178,7 @@ const jobsLabel = computed(() =>
 )
 const isLibraryRoot = computed(() => route.name === 'library')
 const isFavorites = computed(() => route.name === 'favorites')
+const isTrash = computed(() => route.name === 'trash')
 </script>
 
 <template>
@@ -210,6 +211,17 @@ const isFavorites = computed(() => route.name === 'favorites')
         >
           Favorites
         </RouterLink>
+      </div>
+      <div class="nav-row">
+        <span class="nav-dot" :class="{ 'is-active': isTrash }" />
+        <RouterLink
+          :to="{ name: 'trash', params: { slug: library.slug } }"
+          class="nav-link flex-1"
+          :class="{ 'is-active': isTrash }"
+        >
+          Trash
+        </RouterLink>
+        <span class="row-count !opacity-100">{{ library.trash_count || '' }}</span>
       </div>
     </template>
     <div class="nav-row">

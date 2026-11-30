@@ -14,11 +14,13 @@ from app.schemas import (
     BulkResponse,
     ConvertRequest,
     CopyRequest,
+    EmptyTrashResponse,
     EnrichApply,
     EnrichRequest,
     JobDetail,
     ReadingProgressUpdate,
     SortField,
+    TrashPage,
     UploadResponse,
 )
 from app.services import books as service
@@ -137,10 +139,58 @@ def update_progress(book_id: int, data: ReadingProgressUpdate, session: SessionD
 
 
 @router.delete("/books/{book_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_book(book_id: int, session: SessionDep, storage: StorageDep) -> Response:
-    service.get(session, book_id)
-    service.delete_books(session, storage, [book_id])
+def delete_book(
+    book_id: int,
+    session: SessionDep,
+    storage: StorageDep,
+    worker: WorkerDep,
+    permanent: bool = False,
+) -> Response:
+    if permanent:
+        service.get(session, book_id, include_deleted=True)
+        service.purge_books(session, storage, [book_id], worker)
+    else:
+        service.get(session, book_id)
+        service.soft_delete_books(session, [book_id], worker)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.get("/libraries/{library_id}/trash", response_model=TrashPage)
+def list_trash(
+    library_id: int,
+    session: SessionDep,
+    settings: SettingsDep,
+    page: Annotated[int, Query(ge=1)] = 1,
+    limit: Annotated[int, Query(ge=1, le=1000)] = 100,
+) -> TrashPage:
+    library_service.get(session, library_id)
+    items, total = service.list_trash(session, library_id, page=page, limit=limit)
+    return TrashPage(
+        items=items,
+        total=total,
+        page=page,
+        limit=limit,
+        retention_days=settings.trash_retention_days,
+    )
+
+
+@router.post("/books/{book_id}/restore", response_model=BookOut)
+def restore_book(book_id: int, session: SessionDep) -> BookOut:
+    book = service.get(session, book_id, include_deleted=True)
+    if book.deleted_at is None:
+        raise Invalid("Book is not in trash")
+    service.restore_books(session, [book_id])
+    session.refresh(book)
+    return service.to_out(book)
+
+
+@router.post("/libraries/{library_id}/trash/empty", response_model=EmptyTrashResponse)
+def empty_trash(
+    library_id: int, session: SessionDep, storage: StorageDep, worker: WorkerDep
+) -> EmptyTrashResponse:
+    library_service.get(session, library_id)
+    purged = service.empty_trash(session, storage, library_id, worker)
+    return EmptyTrashResponse(purged=len(purged))
 
 
 @router.post("/books/{book_id}/copy", response_model=BookOut, status_code=status.HTTP_201_CREATED)
@@ -276,7 +326,7 @@ async def put_cover(
 def get_cover(
     book_id: int, session: SessionDep, storage: StorageDep, v: str | None = None
 ) -> Response:
-    book = service.get(session, book_id)
+    book = service.get(session, book_id, include_deleted=True)
     asset = book.asset
     path = storage.asset_dir(asset.original_sha256) / covers.COVER_NAME
     if not asset.cover_path or not path.exists():

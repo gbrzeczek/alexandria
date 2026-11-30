@@ -29,19 +29,45 @@ def get(session: Session, library_id: int) -> Library:
 
 
 def to_out(session: Session, lib: Library) -> LibraryOut:
-    count = session.scalar(select(func.count(Book.id)).where(Book.library_id == lib.id)) or 0
-    return LibraryOut.model_validate(lib).model_copy(update={"book_count": count})
+    count = (
+        session.scalar(
+            select(func.count(Book.id)).where(Book.library_id == lib.id, Book.deleted_at.is_(None))
+        )
+        or 0
+    )
+    trash = (
+        session.scalar(
+            select(func.count(Book.id)).where(
+                Book.library_id == lib.id, Book.deleted_at.is_not(None)
+            )
+        )
+        or 0
+    )
+    return LibraryOut.model_validate(lib).model_copy(
+        update={"book_count": count, "trash_count": trash}
+    )
 
 
 def list_all(session: Session) -> list[LibraryOut]:
     counts = dict(
         session.execute(
-            select(Book.library_id, func.count(Book.id)).group_by(Book.library_id)
+            select(Book.library_id, func.count(Book.id))
+            .where(Book.deleted_at.is_(None))
+            .group_by(Book.library_id)
+        ).all()
+    )
+    trashes = dict(
+        session.execute(
+            select(Book.library_id, func.count(Book.id))
+            .where(Book.deleted_at.is_not(None))
+            .group_by(Book.library_id)
         ).all()
     )
     libs = session.scalars(select(Library).order_by(Library.created_at, Library.id)).all()
     return [
-        LibraryOut.model_validate(lib).model_copy(update={"book_count": counts.get(lib.id, 0)})
+        LibraryOut.model_validate(lib).model_copy(
+            update={"book_count": counts.get(lib.id, 0), "trash_count": trashes.get(lib.id, 0)}
+        )
         for lib in libs
     ]
 

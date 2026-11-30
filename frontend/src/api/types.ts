@@ -7,6 +7,7 @@ export interface Library {
   default_kindle_target_id: number | null
   created_at: string
   book_count: number
+  trash_count: number
 }
 
 export interface Folder {
@@ -49,6 +50,7 @@ export interface Book {
   cover_version: string | null
   created_at: string
   updated_at: string
+  deleted_at: string | null
   last_sent_at: string | null
   /** Size of book.epub, or null while there is none. */
   epub_size_bytes: number | null
@@ -100,6 +102,14 @@ export interface BookPage {
   total: number
   page: number
   limit: number
+}
+
+export interface TrashPage extends BookPage {
+  retention_days: number
+}
+
+export interface EmptyTrashResponse {
+  purged: number
 }
 
 export type BookUpdate = Partial<
@@ -154,6 +164,8 @@ export type BulkActionName =
   | 'convert'
   | 'enrich'
   | 'delete'
+  | 'restore'
+  | 'purge'
 
 export interface BulkRequest {
   book_ids: number[]

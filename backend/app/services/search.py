@@ -28,7 +28,7 @@ def index_books(session: Session, book_ids: Iterable[int]) -> None:
         text(
             "SELECT b.id, b.title, b.author, b.series, b.isbn, a.original_filename, b.notes "
             "FROM books b JOIN book_assets a ON a.id = b.asset_id "
-            "WHERE b.id IN (SELECT value FROM json_each(:ids))"
+            "WHERE b.deleted_at IS NULL AND b.id IN (SELECT value FROM json_each(:ids))"
         ),
         {"ids": _json_ids(ids)},
     ).all()
