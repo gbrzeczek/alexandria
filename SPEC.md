@@ -110,8 +110,8 @@ Target runtime: single Docker container on modest home-server hardware (e.g., In
 - Built into the Vue frontend (`epubjs`) to inspect converted EPUBs directly in the browser: a full-screen route (`/books/{id}/read`, no sidebar) that loads `GET /books/{id}/files/epub`.
 - Features:
   - Table of contents drawer (nested entries, the current chapter marked; the chapter title also sits in the header)
-  - Paginated and scrolled reading modes (arrow keys and Page Up/Down turn pages; on touch screens a horizontal swipe or a tap on the outer quarter of the page does, and on phones the arrow buttons give way to the text)
-  - Adjustable font size (14–28 px) and Light / Sepia / Dark themes, text set in Literata (self-hosted, loaded into the book's iframe from `/fonts/reader.css`); books' scripts never run
+  - Paginated and scrolled reading modes (arrow keys and Page Up/Down turn pages; a horizontal swipe, or a tap or click on the outer quarter of the page or beside it, does too; on phones the arrow buttons give way to the text)
+  - Adjustable font size (14–28 px) and Light / Sepia / Dark themes in a settings popover (a press anywhere outside it, the book included, or Escape closes it without turning the page), text set in Literata (self-hosted, loaded into the book's iframe from `/fonts/reader.css`); books' scripts never run: each chapter is stripped of scripts, frames, inline handlers and `javascript:` links before it is rendered and carries a `script-src 'none'` CSP (the iframe itself allows scripts, because WebKit delivers no events to a document that may not run them, which would break gestures on iOS)
   - Quick view toggle to open `original.pdf` (when the original is a PDF) side by side for conversion QA, in the browser's own PDF viewer (`GET /books/{id}/files/original?inline=true`); below ~900 px it replaces the EPUB instead
 - Reader preferences (mode, size, theme) persist per browser in `localStorage`; reading position (`reading_progress` and `reading_cfi`) persists on the book entry via `PUT /api/v1/books/{id}/progress`.
 
