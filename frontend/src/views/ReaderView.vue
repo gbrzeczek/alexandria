@@ -56,6 +56,7 @@ const toc = ref<TocEntry[]>([])
 const location = shallowRef<Location | null>(null)
 const tocOpen = ref(false)
 const showPdf = ref(false)
+const settingsOpen = ref(false)
 
 let book: EpubBook | null = null
 let rendition: Rendition | null = null
@@ -156,8 +157,12 @@ function render(target?: string) {
     // iOS. Books' own scripts are stripped and blocked by a CSP instead (neutralizeScripts).
     allowScriptedContent: true,
   })
-  rendition.hooks.content.register((contents: { addStylesheet: (href: string) => Promise<boolean> }) =>
-    contents.addStylesheet(fontsCss),
+  rendition.hooks.content.register(
+    (contents: { addStylesheet: (href: string) => Promise<boolean>; document: Document }) => {
+      // Presses inside the book never reach the popover's outside-press check in this document.
+      contents.document.addEventListener('pointerdown', onPressStart, { passive: true })
+      return contents.addStylesheet(fontsCss)
+    },
   )
   rendition.on('relocated', recordLocation)
   rendition.on('keyup', onKey)
@@ -243,6 +248,14 @@ function next() {
 // Swipe across the page, or tap or click its outer margins, to turn it (paginated layout only).
 // Inside the book, events come from its iframe through epub.js; around it, from the reading row.
 let touchStart: { x: number; y: number; t: number } | null = null
+// A press that closes the settings popover only closes it: it neither taps, swipes nor presses
+// an arrow (the reading row's click handler, which runs after the arrows', clears it).
+let dismissing = false
+
+function onPressStart() {
+  dismissing = settingsOpen.value
+  if (dismissing) settingsOpen.value = false
+}
 
 function onTouchStart(e: TouchEvent) {
   const t = e.touches.length === 1 ? e.touches[0] : undefined
@@ -253,7 +266,7 @@ function onTouchEnd(e: TouchEvent, contents?: { window?: Window }) {
   const start = touchStart
   touchStart = null
   const t = e.changedTouches[0]
-  if (!start || !t || prefs.value.flow !== 'paginated') return
+  if (!start || !t || dismissing || prefs.value.flow !== 'paginated') return
   if (contents?.window?.getSelection()?.toString()) return // selecting text
   // Taps arrive as clicks (onPageClick), so a tap turns the page once whatever the pointer.
   const direction = swipeDirection({ dx: t.clientX - start.x, dy: t.clientY - start.y, dt: e.timeStamp - start.t })
@@ -262,6 +275,10 @@ function onTouchEnd(e: TouchEvent, contents?: { window?: Window }) {
 
 /** A click or tap in the outer quarter of the page, or beside it, turns it. */
 function onPageClick(e: MouseEvent, contents?: { window?: Window }) {
+  if (dismissing) {
+    dismissing = false
+    return
+  }
   if (prefs.value.flow !== 'paginated' || e.button !== 0 || e.defaultPrevented) return
   if ((e.target as Element | null)?.closest?.('a, button')) return
   const win = contents?.window ?? window
@@ -286,6 +303,10 @@ function go(entry: TocEntry) {
 }
 
 function onKey(e: KeyboardEvent) {
+  if (e.key === 'Escape' && settingsOpen.value) {
+    settingsOpen.value = false // from inside the book, where the popover cannot hear it
+    return
+  }
   if (tocOpen.value || e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return
   const target = e.target as HTMLElement | null
   if (target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)) return
@@ -354,7 +375,7 @@ function back() {
       >
         Original PDF
       </button>
-      <PopoverRoot>
+      <PopoverRoot v-model:open="settingsOpen">
         <PopoverTrigger class="aa-btn font-display" aria-label="Reading settings">Aa</PopoverTrigger>
         <PopoverPortal>
           <PopoverContent
@@ -429,6 +450,7 @@ function back() {
       <section class="epub-pane relative flex min-h-0 min-w-0 flex-1 flex-col" aria-label="EPUB">
         <div
           class="flex min-h-0 flex-1 items-stretch justify-center gap-2 px-3 pb-2 pt-8 max-sm:px-4 max-sm:pt-4"
+          @pointerdown="onPressStart"
           @click="onPageClick($event)"
           @touchstart.passive="onTouchStart"
           @touchend.passive="onTouchEnd($event)"
@@ -439,7 +461,7 @@ function back() {
             class="page-btn"
             aria-label="Previous page"
             :disabled="!location || location.atStart"
-            @click="prev"
+            @click="dismissing || prev()"
           >
             <AppIcon name="chevron" :size="22" class="rotate-180" />
           </button>
@@ -450,7 +472,7 @@ function back() {
             class="page-btn"
             aria-label="Next page"
             :disabled="!location || location.atEnd"
-            @click="next"
+            @click="dismissing || next()"
           >
             <AppIcon name="chevron" :size="22" />
           </button>
