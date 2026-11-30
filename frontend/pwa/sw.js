@@ -5,21 +5,30 @@
    - The app shell (index.html + the hashed bundle) is precached per build. Navigations go to the
      network first, so a new deploy is picked up on the next launch, and fall back to the shell.
    - Hashed /assets/ files are immutable: served from the cache.
-   - Fonts, icons and the manifest: cache first, refreshed in the background.
-   - /api/ is never touched: books, covers, auth and uploads always go to the server. */
+   - Fonts, icons and the manifest: cache first, refreshed in the background; fonts and the
+     manifest are fetched at install so the first offline start looks right.
+   - /api/ is never touched: books, covers, auth and uploads always go to the server. Books the
+     operator opened are kept for offline reading by the app itself, in IndexedDB
+     (src/stores/offline.ts), not here. */
 
 const VERSION = '__BUILD_VERSION__'
 const PRECACHE = /** @type {string[]} */ (__PRECACHE_URLS__)
+const STATIC_URLS = /** @type {string[]} */ (__STATIC_URLS__)
 const SHELL = `alexandria-shell-${VERSION}`
 const STATIC = 'alexandria-static'
 const NAV_TIMEOUT_MS = 4000
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches
-      .open(SHELL)
-      .then((cache) => cache.addAll(['/', ...PRECACHE].map((url) => new Request(url, { cache: 'reload' }))))
-      .then(() => self.skipWaiting()),
+    Promise.all([
+      caches
+        .open(SHELL)
+        .then((cache) => cache.addAll(['/', ...PRECACHE].map((url) => new Request(url, { cache: 'reload' })))),
+      // Best effort: a missing font must not stop the new build from installing.
+      caches
+        .open(STATIC)
+        .then((cache) => Promise.allSettled(STATIC_URLS.map((url) => cache.add(new Request(url, { cache: 'reload' }))))),
+    ]).then(() => self.skipWaiting()),
   )
 })
 

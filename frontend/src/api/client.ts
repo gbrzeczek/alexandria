@@ -15,6 +15,59 @@ export class ApiError extends Error {
   }
 }
 
+/** The server could not be reached at all (no network, or the server is down). */
+export class OfflineError extends ApiError {
+  constructor() {
+    super(0, 'You are offline: the Alexandria server cannot be reached.')
+  }
+}
+
+export function isOfflineError(e: unknown): boolean {
+  return e instanceof OfflineError
+}
+
+// --- Connectivity ---------------------------------------------------------------------------------
+// Whether the last request reached the server. A failed fetch (not an HTTP error) means offline;
+// any answer from the server, or the browser's `online` event, means online again.
+
+type ConnectivityListener = (online: boolean) => void
+const connectivityListeners = new Set<ConnectivityListener>()
+let serverReachable = typeof navigator === 'undefined' ? true : navigator.onLine !== false
+
+export function isServerReachable(): boolean {
+  return serverReachable
+}
+
+export function onConnectivity(listener: ConnectivityListener): () => void {
+  connectivityListeners.add(listener)
+  return () => connectivityListeners.delete(listener)
+}
+
+export function reportConnectivity(online: boolean): void {
+  if (online === serverReachable) return
+  serverReachable = online
+  for (const listener of connectivityListeners) listener(online)
+}
+
+/** `fetch`, with a network failure reported (and thrown) as an `OfflineError`. */
+export async function apiFetch(input: string, init?: RequestInit): Promise<Response> {
+  let res: Response
+  try {
+    res = await fetch(input, init)
+  } catch (e) {
+    if ((e as Error).name === 'AbortError') throw e
+    reportConnectivity(false)
+    throw new OfflineError()
+  }
+  // A gateway in front of a stopped server answers 502/503/504: the server is not reachable.
+  if (res.status === 502 || res.status === 503 || res.status === 504) {
+    reportConnectivity(false)
+    throw new OfflineError()
+  }
+  reportConnectivity(true)
+  return res
+}
+
 type Params = Record<string, string | number | boolean | null | undefined | (string | number)[]>
 
 export function buildQuery(params: Params = {}): string {
@@ -55,7 +108,7 @@ export async function request<T>(
     init.body = JSON.stringify(options.body)
     ;(init.headers as Record<string, string>)['Content-Type'] = 'application/json'
   }
-  const res = await fetch(`${API_BASE}${path}${buildQuery(options.params)}`, init)
+  const res = await apiFetch(`${API_BASE}${path}${buildQuery(options.params)}`, init)
   if (!res.ok) {
     if (res.status === 401 && !path.startsWith('/auth/')) {
       unauthorizedHandler?.()
@@ -81,7 +134,10 @@ export function uploadWithProgress<T>(
       if (xhr.status >= 200 && xhr.status < 300) resolve(xhr.response as T)
       else reject(new ApiError(xhr.status, xhr.response?.detail ?? 'Upload failed'))
     }
-    xhr.onerror = () => reject(new ApiError(0, 'Network error'))
+    xhr.onerror = () => {
+      reportConnectivity(false)
+      reject(new OfflineError())
+    }
     xhr.send(form)
   })
 }

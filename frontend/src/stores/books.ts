@@ -1,7 +1,10 @@
 import { defineStore } from 'pinia'
-import { computed, ref, shallowRef } from 'vue'
-import { booksApi, type Book, type BookDetail, type BookQuery, type BulkRequest } from '@/api'
+import { computed, ref, shallowRef, watch } from 'vue'
+import { booksApi, isOfflineError, type Book, type BookDetail, type BookQuery, type BulkRequest } from '@/api'
+import { queryOffline } from '@/lib/offlineQuery'
+import { useFoldersStore } from './folders'
 import { useLibrariesStore } from './libraries'
+import { useOfflineStore } from './offline'
 
 export interface Filters {
   formats: string[]
@@ -65,13 +68,26 @@ export const useBooksStore = defineStore('books', () => {
   const details = shallowRef(new Map<number, BookDetail>())
   /** Book whose cover morphs into the detail page (View Transitions). */
   const morphBookId = ref<number | null>(null)
+  /** The grid lists only the books saved on this device: the server could not be reached. */
+  const fromDevice = ref(false)
+  const offline = useOfflineStore()
   let controller: AbortController | null = null
   let seq = 0
 
   const byId = computed(() => new Map(items.value.map((b) => [b.id, b])))
 
   /** Load books for a view. Previous results stay visible until the new ones arrive. */
+  let lastLoad: [number, BookQuery, string] | null = null
+  // Back online: replace the saved books with the whole library.
+  watch(
+    () => offline.online,
+    (online) => {
+      if (online && fromDevice.value && lastLoad) load(...lastLoad)
+    },
+  )
+
   async function load(libId: number, query: BookQuery, key: string) {
+    lastLoad = [libId, query, key]
     controller?.abort()
     controller = new AbortController()
     const mine = ++seq
@@ -83,9 +99,25 @@ export const useBooksStore = defineStore('books', () => {
     error.value = null
     try {
       const books = await booksApi.listAll(libId, query, controller.signal)
-      if (mine === seq) items.value = books
+      if (mine === seq) {
+        items.value = books
+        fromDevice.value = false
+      }
     } catch (e) {
-      if ((e as Error).name !== 'AbortError' && mine === seq) error.value = (e as Error).message
+      if (mine !== seq) return
+      if (isOfflineError(e)) {
+        await offline.init()
+        if (mine !== seq) return
+        const folders = await useFoldersStore()
+          .load(libId)
+          .catch(() => [])
+        if (mine !== seq) return
+        const saved = offline.list.filter((b) => b.library_id === libId).map((b) => b.detail as Book)
+        items.value = queryOffline(saved, query, folders)
+        fromDevice.value = true
+      } else if ((e as Error).name !== 'AbortError') {
+        error.value = (e as Error).message
+      }
     } finally {
       if (mine === seq) loading.value = false
     }
@@ -100,6 +132,7 @@ export const useBooksStore = defineStore('books', () => {
       if (d) next.set(id, { ...d, ...patch })
     }
     details.value = next
+    offline.patchSaved(set, patch)
   }
 
   function removeLocal(ids: Iterable<number>) {
@@ -119,19 +152,38 @@ export const useBooksStore = defineStore('books', () => {
   /** A fresh detail from the server: cache it and update the book's grid card. */
   function applyDetail(d: BookDetail) {
     cacheDetail(d)
+    offline.refreshDetail(d)
     if (byId.value.has(d.id)) items.value = items.value.map((b) => (b.id === d.id ? { ...b, ...summaryOf(d) } : b))
   }
 
   const inflight = new Map<number, Promise<BookDetail>>()
+  /** Details shown from this device while offline: fetched again once the server is back. */
+  const savedDetails = new Set<number>()
   function fetchDetail(id: number, force = false): Promise<BookDetail> {
     const cached = details.value.get(id)
-    if (cached && !force) return Promise.resolve(cached)
+    if (cached && !force && !(savedDetails.has(id) && offline.online)) return Promise.resolve(cached)
     let p = inflight.get(id)
     if (!p || force) {
-      p = booksApi.get(id).then((d) => {
-        cacheDetail(d)
-        return d
-      })
+      p = booksApi.get(id).then(
+        (d) => {
+          savedDetails.delete(id)
+          cacheDetail(d)
+          offline.refreshDetail(d)
+          return d
+        },
+        async (e) => {
+          // Offline: the details saved with the book, when it was opened in the reader.
+          if (!isOfflineError(e)) throw e
+          await offline.init()
+          const saved = offline.books.get(id)?.detail
+          if (!saved) throw e
+          if (!details.value.has(id) || savedDetails.has(id)) {
+            savedDetails.add(id)
+            cacheDetail(saved)
+          }
+          return details.value.get(id) ?? saved
+        },
+      )
       p.finally(() => inflight.delete(id)).catch(() => {})
       inflight.set(id, p)
     }
@@ -187,6 +239,7 @@ export const useBooksStore = defineStore('books', () => {
     viewKey,
     details,
     morphBookId,
+    fromDevice,
     byId,
     load,
     patchLocal,

@@ -1,6 +1,10 @@
 """Reading progress persistence (PUT /books/{id}/progress and PATCH /books/{id})."""
 
+from pathlib import Path
+
+from app.services.worker import Worker
 from tests.conftest import API, Api
+from tests.epubs import PANGRAM, make_epub, xhtml
 
 
 def test_set_and_clear_reading_progress(api: Api) -> None:
@@ -54,3 +58,25 @@ def test_reading_progress_validation_and_library_isolation(api: Api) -> None:
     assert clone.status_code == 201
     assert clone.json()["reading_progress"] is None
     assert clone.json()["reading_cfi"] is None
+
+
+def test_epub_download_answers_if_none_match(api: Api, worker: Worker, tmp_path: Path) -> None:
+    """The app checks the copy it saved for offline reading with the EPUB's ETag."""
+    lib = api.library("Offline")
+    docs = {"ch1.xhtml": xhtml(f"<h1>Rozdział</h1><p>{PANGRAM}</p>")}
+    data = make_epub(tmp_path / "in.epub", docs).read_bytes()
+    book_id = api.add_book(lib["id"], "Lalka.epub", data)
+    worker.drain()
+
+    first = api.c.get(f"{API}/books/{book_id}/files/epub")
+    assert first.status_code == 200
+    etag = first.headers["etag"]
+
+    same = api.c.get(f"{API}/books/{book_id}/files/epub", headers={"If-None-Match": etag})
+    assert same.status_code == 304
+    assert same.headers["etag"] == etag
+    assert same.content == b""
+
+    other = api.c.get(f"{API}/books/{book_id}/files/epub", headers={"If-None-Match": '"stale"'})
+    assert other.status_code == 200
+    assert other.content == first.content

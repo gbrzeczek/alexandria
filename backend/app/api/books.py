@@ -232,13 +232,23 @@ def convert_book(
 
 
 @router.get("/books/{book_id}/files/epub")
-def download_epub(book_id: int, session: SessionDep, storage: StorageDep) -> FileResponse:
+def download_epub(
+    book_id: int, request: Request, session: SessionDep, storage: StorageDep
+) -> Response:
+    """Answers ``If-None-Match`` with 304, so the app can check a copy it saved for offline
+    reading without downloading the book again."""
     book = service.get(session, book_id)
     path = storage.asset_dir(book.asset.original_sha256) / conversion.EPUB_NAME
     if not book.asset.epub_ready or not path.exists():
         raise NotFound("No EPUB yet; it is created by conversion")
     name = book.asset.original_filename.rsplit(".", 1)[0] + ".epub"
-    return FileResponse(path, filename=name, media_type="application/epub+zip")
+    response = FileResponse(
+        path, filename=name, media_type="application/epub+zip", stat_result=path.stat()
+    )
+    etag = response.headers["etag"]
+    if etag in {t.strip() for t in request.headers.get("if-none-match", "").split(",")}:
+        return Response(status_code=status.HTTP_304_NOT_MODIFIED, headers={"ETag": etag})
+    return response
 
 
 # --- Metadata & covers -------------------------------------------------------------------------

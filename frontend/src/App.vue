@@ -7,12 +7,22 @@ import AppSidebar from '@/components/AppSidebar.vue'
 import { useAuthStore } from '@/stores/auth'
 import { useJobsStore } from '@/stores/jobs'
 import { useLibrariesStore } from '@/stores/libraries'
+import { useOfflineStore } from '@/stores/offline'
 import { useUiStore } from '@/stores/ui'
 
 const auth = useAuthStore()
 const libraries = useLibrariesStore()
 const jobs = useJobsStore()
 const ui = useUiStore()
+const offline = useOfflineStore()
+offline.init()
+// Back online: book counts and new libraries may have changed meanwhile.
+watch(
+  () => offline.online,
+  (online) => {
+    if (online && auth.canAccessApp && libraries.loaded) libraries.refresh().catch(() => {})
+  },
+)
 const route = useRoute()
 const router = useRouter()
 const error = ref<string | null>(null)

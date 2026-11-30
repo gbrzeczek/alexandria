@@ -1,6 +1,10 @@
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
-import { foldersApi, type Folder } from '@/api'
+import { foldersApi, isOfflineError, type Folder } from '@/api'
+import { offlineDb } from '@/lib/offlineDb'
+
+/** The last folders the server gave per library, for the app offline (SPEC §3.9). */
+const snapshot = (libraryId: number) => `folders:${libraryId}`
 
 export interface FolderNode {
   folder: Folder
@@ -38,8 +42,17 @@ export const useFoldersStore = defineStore('folders', () => {
   const byLibrary = ref<Record<number, Folder[]>>({})
 
   async function load(libraryId: number) {
-    byLibrary.value = { ...byLibrary.value, [libraryId]: await foldersApi.list(libraryId) }
-    return byLibrary.value[libraryId]!
+    let folders: Folder[]
+    try {
+      folders = await foldersApi.list(libraryId)
+      offlineDb.putSnapshot(snapshot(libraryId), folders).catch(() => {})
+    } catch (e) {
+      const saved = isOfflineError(e) ? await offlineDb.getSnapshot<Folder[]>(snapshot(libraryId)).catch(() => undefined) : undefined
+      if (!saved) throw e
+      folders = saved
+    }
+    byLibrary.value = { ...byLibrary.value, [libraryId]: folders }
+    return folders
   }
 
   function list(libraryId: number): Folder[] {

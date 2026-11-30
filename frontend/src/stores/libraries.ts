@@ -1,6 +1,10 @@
 import { defineStore } from 'pinia'
-import { computed, ref } from 'vue'
-import { librariesApi, type Library } from '@/api'
+import { computed, ref, watch } from 'vue'
+import { isOfflineError, librariesApi, type Library } from '@/api'
+import { offlineDb } from '@/lib/offlineDb'
+
+/** The last list the server gave, so the installed app can start offline (SPEC §3.9). */
+const SNAPSHOT = 'libraries'
 
 export const useLibrariesStore = defineStore('libraries', () => {
   const items = ref<Library[]>([])
@@ -10,9 +14,19 @@ export const useLibrariesStore = defineStore('libraries', () => {
   const active = computed(() => items.value.find((l) => l.slug === activeSlug.value) ?? null)
 
   async function load() {
-    items.value = await librariesApi.list()
+    try {
+      items.value = await librariesApi.list()
+    } catch (e) {
+      const saved = isOfflineError(e) ? await offlineDb.getSnapshot<Library[]>(SNAPSHOT).catch(() => undefined) : undefined
+      if (!saved) throw e
+      items.value = saved
+    }
     loaded.value = true
   }
+
+  watch(items, (list) => {
+    if (loaded.value) offlineDb.putSnapshot(SNAPSHOT, JSON.parse(JSON.stringify(list))).catch(() => {})
+  })
 
   function bySlug(slug: string) {
     return items.value.find((l) => l.slug === slug) ?? null

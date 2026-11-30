@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import type { Plugin } from 'vite'
 import { splashLinks } from './splash'
 
@@ -19,9 +19,17 @@ export function serviceWorker(): Plugin {
         .filter((f) => f.startsWith('assets/') && !f.endsWith('.map'))
         .sort()
       const version = createHash('sha256').update(files.join('\n')).digest('hex').slice(0, 12)
+      // Fonts (the UI's and the reader's) and the manifest, so the app looks right the first time
+      // it starts offline.
+      const fonts = readdirSync(new URL('../public/fonts/', import.meta.url))
+        .filter((f) => f.endsWith('.woff2') || f.endsWith('.css'))
+        .sort()
+        .map((f) => `/fonts/${f}`)
+      const staticUrls = [...fonts, '/manifest.webmanifest', '/favicon.svg']
       const source = readFileSync(template, 'utf8')
         .replace('__BUILD_VERSION__', version)
         .replace('__PRECACHE_URLS__', JSON.stringify(files.map((f) => `/${f}`)))
+        .replace('__STATIC_URLS__', JSON.stringify(staticUrls))
       this.emitFile({ type: 'asset', fileName: 'sw.js', source })
     },
   }

@@ -1,12 +1,30 @@
 import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
-import { authApi, type AuthSettingsUpdate, type AuthSetupRequest, type AuthStatus } from '@/api'
+import {
+  authApi,
+  isOfflineError,
+  type AuthSettingsUpdate,
+  type AuthSetupRequest,
+  type AuthStatus,
+} from '@/api'
+import { offlineDb } from '@/lib/offlineDb'
+
+/** The last status the server gave, so the installed app can start offline (SPEC §3.9). */
+const SNAPSHOT = 'auth'
 
 export const useAuthStore = defineStore('auth', () => {
   const status = ref<AuthStatus | null>(null)
   const loaded = ref(false)
   const error = ref<string | null>(null)
   let inflight: Promise<AuthStatus> | null = null
+
+  function apply(s: AuthStatus): AuthStatus {
+    status.value = s
+    loaded.value = true
+    error.value = null
+    offlineDb.putSnapshot(SNAPSHOT, s).catch(() => {})
+    return s
+  }
 
   const enabled = computed(() => status.value?.enabled ?? false)
   const setupRequired = computed(() => status.value?.setup_required ?? false)
@@ -21,13 +39,17 @@ export const useAuthStore = defineStore('auth', () => {
     if (!inflight || force) {
       inflight = authApi
         .status()
-        .then((s) => {
-          status.value = s
-          loaded.value = true
-          error.value = null
-          return s
-        })
-        .catch((e) => {
+        .then(apply)
+        .catch(async (e) => {
+          // Offline: carry on as the server last said (a stale session is caught by the next
+          // request that reaches it).
+          const saved = isOfflineError(e) ? await offlineDb.getSnapshot<AuthStatus>(SNAPSHOT).catch(() => undefined) : undefined
+          if (saved) {
+            status.value = saved
+            loaded.value = true
+            error.value = null
+            return saved
+          }
           error.value = (e as Error).message
           throw e
         })
@@ -39,39 +61,24 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   async function setup(req: AuthSetupRequest): Promise<AuthStatus> {
-    const s = await authApi.setup(req)
-    status.value = s
-    loaded.value = true
-    error.value = null
-    return s
+    return apply(await authApi.setup(req))
   }
 
   async function login(password: string): Promise<AuthStatus> {
-    const s = await authApi.login(password)
-    status.value = s
-    loaded.value = true
-    error.value = null
-    return s
+    return apply(await authApi.login(password))
   }
 
   async function logout(): Promise<void> {
     await authApi.logout()
-    if (status.value) {
-      status.value = { ...status.value, authenticated: !status.value.enabled }
-    }
+    if (status.value) apply({ ...status.value, authenticated: !status.value.enabled })
   }
 
   async function updateSettings(req: AuthSettingsUpdate): Promise<AuthStatus> {
-    const s = await authApi.updateSettings(req)
-    status.value = s
-    loaded.value = true
-    return s
+    return apply(await authApi.updateSettings(req))
   }
 
   function markUnauthenticated() {
-    if (status.value) {
-      status.value = { ...status.value, enabled: true, authenticated: false }
-    }
+    if (status.value) apply({ ...status.value, enabled: true, authenticated: false })
   }
 
   return {

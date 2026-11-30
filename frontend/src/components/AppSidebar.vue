@@ -5,6 +5,7 @@ import { buildTree, useFoldersStore, type FolderNode } from '@/stores/folders'
 import { useAuthStore } from '@/stores/auth'
 import { useJobsStore } from '@/stores/jobs'
 import { useLibrariesStore } from '@/stores/libraries'
+import { useOfflineStore } from '@/stores/offline'
 import { readPref, writePref } from '@/lib/storage'
 import AppIcon from './AppIcon.vue'
 import ConfirmDialog from './ConfirmDialog.vue'
@@ -19,6 +20,7 @@ const auth = useAuthStore()
 const libraries = useLibrariesStore()
 const folders = useFoldersStore()
 const jobs = useJobsStore()
+const offline = useOfflineStore()
 
 async function signOut() {
   jobs.stop()
@@ -189,6 +191,10 @@ const isTrash = computed(() => route.name === 'trash')
     >
       Alexandria
     </RouterLink>
+    <p v-if="!offline.online" class="offline-badge -mt-4 mb-5 flex items-center gap-1.5 text-[12px] text-ink-muted" role="status">
+      <span class="offline-dot" aria-hidden="true" />
+      Offline · saved books only
+    </p>
 
     <template v-if="library">
       <div class="nav-row">
@@ -452,5 +458,11 @@ const isTrash = computed(() => route.name === 'trash')
 }
 :deep(.nav-row:hover .row-count) {
   display: none;
+}
+.offline-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  border: 1px solid currentColor;
 }
 </style>

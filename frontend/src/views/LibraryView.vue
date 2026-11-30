@@ -324,6 +324,9 @@ onActivated(() => {
     </header>
 
     <p v-if="books.error" class="pt-8 text-[14px] text-danger">{{ books.error }}</p>
+    <p v-else-if="books.fromDevice && gridBooks.length" class="offline-note pt-5 text-[14px] text-ink-muted" role="status">
+      Offline: showing the books saved on this device.
+    </p>
 
     <div class="pt-6">
       <CoverGrid
@@ -340,7 +343,14 @@ onActivated(() => {
         @hover="books.prefetch($event.id)"
       />
       <div v-else-if="!books.loading" class="empty mx-auto max-w-md pt-[12vh] text-center">
-        <template v-if="filtered">
+        <template v-if="books.fromDevice && !filtered">
+          <p class="font-display text-[26px] text-ink">You are offline</p>
+          <p class="mt-2 text-[14px] text-ink-muted">
+            None of the books here are saved on this device. Every book you open in the reader is saved
+            for reading offline.
+          </p>
+        </template>
+        <template v-else-if="filtered">
           <p class="font-display text-[26px] text-ink">Nothing matches{{ search ? ` “${search}”` : '' }}</p>
           <p class="mt-2 text-[14px] text-ink-muted">Try fewer words or clear the filters.</p>
         </template>

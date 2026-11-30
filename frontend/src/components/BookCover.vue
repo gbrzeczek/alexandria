@@ -6,6 +6,7 @@
 import { computed, ref, watch } from 'vue'
 import { booksApi } from '@/api'
 import { placeholderFor } from '@/lib/placeholder'
+import { useOfflineStore } from '@/stores/offline'
 
 const props = withDefaults(
   defineProps<{
@@ -37,8 +38,12 @@ const loaded = ref(false)
 // Images straight from the browser cache appear at once; only real loads fade in.
 const instant = ref(false)
 let startedAt = performance.now()
+const offline = useOfflineStore()
+// A book saved for offline reading shows its saved cover (no request, works offline).
 const src = computed(() =>
-  props.hasCover && !failed.value ? booksApi.coverUrl(props.bookId, props.coverVersion) : null,
+  props.hasCover && !failed.value
+    ? (offline.coverUrl(props.bookId, props.coverVersion) ?? booksApi.coverUrl(props.bookId, props.coverVersion))
+    : null,
 )
 watch(src, () => {
   loaded.value = false

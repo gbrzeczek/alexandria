@@ -20,13 +20,16 @@ import AddCatalogueDialog from '@/components/AddCatalogueDialog.vue'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import InfoTip from '@/components/InfoTip.vue'
 import { sourceStatus } from '@/lib/discover'
-import { formatRelative } from '@/lib/format'
+import { formatBytes, formatRelative, plural } from '@/lib/format'
 import NavToggle from '@/components/NavToggle.vue'
 import { useAuthStore } from '@/stores/auth'
+import { useOfflineStore } from '@/stores/offline'
 import { useSettingsStore } from '@/stores/settings'
 
 const auth = useAuthStore()
 const settings = useSettingsStore()
+const offline = useOfflineStore()
+const clearingOffline = ref(false)
 const error = ref<string | null>(null)
 const saveState = ref<'idle' | 'saving' | 'saved' | 'error'>('idle')
 
@@ -971,6 +974,39 @@ async function disablePassword() {
           confirm-label="Remove"
           danger
           :action="doRemoveSource"
+        />
+      </section>
+
+      <section id="offline" class="settings-section" aria-labelledby="offline-h">
+        <div class="section-lead">
+          <h2 id="offline-h" class="font-display text-[22px] font-normal">
+            This device
+            <InfoTip
+              label="About offline reading"
+              text="Every book you open in the reader is saved in this browser or installed app, with its cover and details, so you can read it without a connection. Reading positions from offline sessions are sent to the server when it can be reached again."
+            />
+          </h2>
+          <p class="mt-1 text-[13px] text-ink-muted">{{ offline.online ? 'Online' : 'Offline' }}</p>
+        </div>
+
+        <div class="min-w-0 flex-[999_1_420px]">
+          <div class="flex min-h-12 flex-wrap items-center gap-x-4 gap-y-2 text-[14px]">
+            <span class="flex-1">
+              {{ offline.list.length ? `${plural(offline.list.length, 'book', 'books')} saved for offline reading` : 'No books saved for offline reading yet' }}
+            </span>
+            <span v-if="offline.list.length" class="tabular-nums text-ink-muted">{{ formatBytes(offline.totalBytes) }}</span>
+            <button v-if="offline.list.length" type="button" class="link text-[15px]" @click="clearingOffline = true">
+              Remove all
+            </button>
+          </div>
+        </div>
+        <ConfirmDialog
+          v-model:open="clearingOffline"
+          title="Remove the saved books?"
+          message="They stay in your libraries on the server; only the copies on this device are removed. Books you open again are saved again."
+          confirm-label="Remove"
+          danger
+          :action="offline.clear"
         />
       </section>
 

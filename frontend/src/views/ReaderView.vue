@@ -34,10 +34,12 @@ import { neutralizeScripts } from '@/lib/epubContent'
 import { setThemeColor, swipeDirection, tapZone, type TurnDirection } from '@/lib/pwa'
 import { readPref, writePref } from '@/lib/storage'
 import { useBooksStore } from '@/stores/books'
+import { useOfflineStore } from '@/stores/offline'
 
 const route = useRoute()
 const router = useRouter()
 const books = useBooksStore()
+const offline = useOfflineStore()
 
 const id = computed(() => Number(route.params.id))
 const summary = computed(() => books.details.get(id.value) ?? books.byId.get(id.value) ?? null)
@@ -90,7 +92,8 @@ function flushProgress(keepalive = false) {
   const payload = pendingSave
   if (!payload) return
   pendingSave = null
-  booksApi.setProgress(payload.bookId, { progress: payload.progress, cfi: payload.cfi }, keepalive).catch(() => {})
+  // Kept on this device first, so a position read offline reaches the server later.
+  offline.recordProgress(payload.bookId, payload.progress, payload.cfi, keepalive).catch(() => {})
 }
 
 function recordLocation(loc: Location) {
@@ -188,10 +191,13 @@ async function openBook(bookId: number) {
   progress.value = summary.value?.reading_progress ?? null
   const detailPromise = books.fetchDetail(bookId).catch(() => null)
   try {
-    const [detail, res] = await Promise.all([detailPromise, fetch(booksApi.epubUrl(bookId))])
+    // Opening a book saves it for offline reading (or reads the saved copy when offline).
+    const detail = await detailPromise
     if (seq !== openSeq) return
-    if (!res.ok) throw new Error(res.status === 404 ? 'This book has no EPUB yet.' : `Could not open the EPUB (${res.status})`)
-    const data = await res.arrayBuffer()
+    const { data } = await offline.openEpub(bookId, detail)
+    if (seq !== openSeq) return
+    // A position read on this device that the server does not have yet wins.
+    const pending = await offline.pendingProgress(bookId)
     if (seq !== openSeq) return
     book?.destroy()
     book = ePub(data)
@@ -201,10 +207,12 @@ async function openBook(bookId: number) {
     const nav = await book.loaded.navigation
     if (seq !== openSeq) return
     toc.value = flattenToc(nav.toc)
-    if (detail?.reading_progress != null) progress.value = detail.reading_progress
+    if (pending) progress.value = pending.progress
+    else if (detail?.reading_progress != null) progress.value = detail.reading_progress
     state.value = 'ready'
     await nextTick()
-    const savedCfi = detail?.reading_cfi ?? summary.value?.reading_cfi ?? undefined
+    const savedCfi = (pending ? pending.cfi : (detail?.reading_cfi ?? summary.value?.reading_cfi)) ?? undefined
+    if (pending) offline.syncProgress().catch(() => {})
     render(savedCfi)
     const activeBook = book
     activeBook.locations

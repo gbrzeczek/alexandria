@@ -27,6 +27,7 @@ import { badgeLabel } from '@/lib/send'
 import { useBooksStore } from '@/stores/books'
 import { useFoldersStore } from '@/stores/folders'
 import { isActive, useJobsStore } from '@/stores/jobs'
+import { useOfflineStore } from '@/stores/offline'
 import { useLibrariesStore } from '@/stores/libraries'
 
 const route = useRoute()
@@ -35,6 +36,9 @@ const books = useBooksStore()
 const libraries = useLibrariesStore()
 const folders = useFoldersStore()
 const jobs = useJobsStore()
+const offline = useOfflineStore()
+const savedOffline = computed(() => offline.books.get(id.value) ?? null)
+const savedBytes = computed(() => (savedOffline.value ? savedOffline.value.epub_bytes + savedOffline.value.cover_bytes : 0))
 
 const id = computed(() => Number(route.params.id))
 const error = ref<string | null>(null)
@@ -556,6 +560,20 @@ function back() {
                 label="About conversion"
                 :text="`Conversion runs in the background (${detail.asset.original_format === 'pdf' ? 'AI structured' : detail.asset.original_format === 'epub' ? 'UTF-8 and Kindle clean-up' : 'Calibre'}). The original is kept as is.`"
               />
+            </div>
+          </div>
+          <div v-if="detail.asset.epub_ready || savedOffline">
+            <div class="flex justify-between gap-3">
+              <span>On this device</span>
+              <span class="tabular-nums text-ink-muted">{{ savedOffline ? formatBytes(savedBytes) : 'Not saved' }}</span>
+            </div>
+            <div class="mt-0.5 flex items-center gap-2 text-[12px] text-ink-muted">
+              <span class="min-w-0">
+                {{ savedOffline ? 'Readable offline' : 'Saved for offline reading when you open it' }}
+              </span>
+              <button v-if="savedOffline" type="button" class="link text-[12px]" @click="offline.remove(id)">
+                Remove
+              </button>
             </div>
           </div>
           <div class="flex flex-wrap items-center gap-x-5 gap-y-1.5">
