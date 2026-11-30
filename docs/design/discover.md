@@ -1,7 +1,10 @@
 # Design: Discover — finding and fetching public-domain books
 
-Status: **proposal** (not implemented). Once it lands, fold the settled parts into `SPEC.md`
-(a new §3.10, plus the tables, endpoints and settings) and `AGENTS.md`, as usual.
+Status: **6a implemented** (Wolne Lektury, Gutenberg, mirror); 6b (OPDS) not started. The
+settled behaviour is in `SPEC.md` §3.10, which wins where the two differ. Changes made while
+building 6a: Wolne Lektury is indexed from `/api/parent_books/` (top-level works only; its list has
+no licence or language field), search ranks whole-word matches first, a repeat Add of a book
+fetched from the same entry is refused up front, and the fetch lane defaults to one thread.
 
 ## 1. Goal
 
