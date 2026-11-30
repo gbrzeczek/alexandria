@@ -587,6 +587,21 @@ function back() {
               {{ detail.folder_path.at(-1)?.name ?? 'None' }}
             </button>
           </dd>
+          <template v-if="detail.source">
+            <dt class="text-ink-muted">From</dt>
+            <dd>
+              <a
+                v-if="detail.source.url"
+                :href="detail.source.url"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="link text-[15px]"
+              >
+                {{ detail.source.label }}
+              </a>
+              <template v-else>{{ detail.source.label }}</template>
+            </dd>
+          </template>
           <template v-if="detail.also_in.length">
             <dt class="text-ink-muted">Also in</dt>
             <dd class="flex flex-wrap gap-x-2">

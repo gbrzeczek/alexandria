@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, reactive, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { RouterLink } from 'vue-router'
 import {
   settingsApi,
@@ -15,7 +15,10 @@ import {
   type SMTPSecurity,
   type SMTPSettingsPatch,
 } from '@/api'
+import { discoverApi, type DiscoverSource } from '@/api'
 import InfoTip from '@/components/InfoTip.vue'
+import { sourceStatus } from '@/lib/discover'
+import { formatRelative } from '@/lib/format'
 import NavToggle from '@/components/NavToggle.vue'
 import { useAuthStore } from '@/stores/auth'
 import { useSettingsStore } from '@/stores/settings'
@@ -282,6 +285,86 @@ async function testSmtp() {
     smtpTest.testing = false
   }
 }
+
+// --- Discover sources (saved on change) ------------------------------------------------------
+
+const SOURCE_TIPS: Record<string, string> = {
+  wolnelektury:
+    'Polish public-domain literature and freely licensed translations from Fundacja Nowoczesna Polska (about 2,500 works).',
+  gutenberg:
+    'About 75,000 public-domain books, mostly English. Public domain by US rules: some may still be protected in the EU.',
+}
+const MIRROR_TIP =
+  'Downloads try this address first and fall back to www.gutenberg.org. It must serve Gutenberg’s usual file layout (…/cache/epub/<number>/). The catalogue always comes from the main site. See gutenberg.org/MIRRORS.ALL for the list of mirrors.'
+
+const discoverSources = ref<DiscoverSource[]>([])
+const discoverError = ref<string | null>(null)
+const mirrorDraft = ref('')
+const mirrorState = ref<'idle' | 'saving' | 'saved' | 'error'>('idle')
+const mirrorError = ref<string | null>(null)
+let discoverTimer: ReturnType<typeof setTimeout> | undefined
+
+function setSources(list: DiscoverSource[]) {
+  discoverSources.value = list
+  clearTimeout(discoverTimer)
+  // Follow a running catalogue download until it finishes.
+  if (list.some((s) => s.syncing)) discoverTimer = setTimeout(loadDiscover, 2000)
+}
+
+async function loadDiscover() {
+  try {
+    setSources(await discoverApi.sources())
+    const pg = discoverSources.value.find((s) => s.kind === 'gutenberg')
+    if (mirrorState.value === 'idle') mirrorDraft.value = pg?.mirror_url ?? ''
+    discoverError.value = null
+  } catch (e) {
+    discoverError.value = (e as Error).message
+  }
+}
+
+function replaceSource(updated: DiscoverSource) {
+  setSources(discoverSources.value.map((s) => (s.name === updated.name ? updated : s)))
+}
+
+async function toggleSource(source: DiscoverSource, enabled: boolean) {
+  replaceSource({ ...source, enabled }) // optimistic
+  try {
+    replaceSource(await discoverApi.updateSource(source.name, { enabled }))
+  } catch (e) {
+    replaceSource(source)
+    discoverError.value = (e as Error).message
+  }
+}
+
+async function refreshCatalogue(source: DiscoverSource) {
+  replaceSource({ ...source, syncing: true, last_error: null })
+  try {
+    replaceSource(await discoverApi.sync(source.name))
+  } catch (e) {
+    replaceSource(source)
+    discoverError.value = (e as Error).message
+  }
+}
+
+async function saveMirror(source: DiscoverSource) {
+  const value = mirrorDraft.value.trim()
+  if (value === (source.mirror_url ?? '')) return
+  mirrorState.value = 'saving'
+  try {
+    const updated = await discoverApi.updateSource(source.name, { mirror_url: value || null })
+    replaceSource(updated)
+    mirrorDraft.value = updated.mirror_url ?? ''
+    mirrorState.value = 'saved'
+    mirrorError.value = null
+    setTimeout(() => mirrorState.value === 'saved' && (mirrorState.value = 'idle'), 1600)
+  } catch (e) {
+    mirrorError.value = (e as Error).message
+    mirrorState.value = 'error'
+  }
+}
+
+onMounted(loadDiscover)
+onBeforeUnmount(() => clearTimeout(discoverTimer))
 
 // --- Metadata (saved on change) -----------------------------------------------------------------
 
@@ -764,6 +847,82 @@ async function disablePassword() {
               />
             </div>
           </div>
+        </div>
+      </section>
+
+      <section id="discover" class="settings-section" aria-labelledby="discover-h">
+        <div class="section-lead">
+          <h2 id="discover-h" class="font-display text-[22px] font-normal">
+            Discover
+            <InfoTip
+              label="About Discover sources"
+              text="Open libraries of public-domain and freely licensed books, searched on the Discover page. Each catalogue is copied to this server and refreshed weekly; books are downloaded only when you add them."
+            />
+          </h2>
+          <p v-if="discoverError" class="mt-1 text-[13px] text-danger" role="alert">{{ discoverError }}</p>
+        </div>
+
+        <div class="min-w-0 flex-[999_1_420px]">
+          <fieldset class="ai-card !gap-0 !py-2">
+            <legend class="sr-only">Sources</legend>
+            <div
+              v-for="(src, i) in discoverSources"
+              :key="src.name"
+              class="py-2.5"
+              :class="{ 'border-b-[0.5px] border-line': i < discoverSources.length - 1 }"
+            >
+              <div class="flex min-h-8 items-center gap-3">
+                <input
+                  :id="`source-${src.name}`"
+                  type="checkbox"
+                  class="h-[18px] w-[18px] accent-accent"
+                  :checked="src.enabled"
+                  @change="toggleSource(src, ($event.target as HTMLInputElement).checked)"
+                />
+                <label :for="`source-${src.name}`" class="flex-1 cursor-pointer text-[14px]">{{ src.label }}</label>
+                <InfoTip v-if="SOURCE_TIPS[src.kind]" :label="`About ${src.label}`" :text="SOURCE_TIPS[src.kind] ?? ''" />
+                <button
+                  v-if="src.enabled"
+                  type="button"
+                  class="link text-[15px]"
+                  :disabled="src.syncing"
+                  @click="refreshCatalogue(src)"
+                >
+                  Refresh catalogue
+                </button>
+              </div>
+              <p
+                class="ml-[30px] text-[13px]"
+                :class="sourceStatus(src, formatRelative).danger ? 'text-danger' : 'text-ink-muted'"
+                aria-live="polite"
+              >
+                {{ sourceStatus(src, formatRelative).text }}
+              </p>
+              <div v-if="src.kind === 'gutenberg' && src.enabled" class="ml-[30px] mt-3">
+                <label :for="`mirror-${src.name}`" class="flex items-center text-[13px] text-ink-muted">
+                  Download mirror
+                  <InfoTip label="About Gutenberg mirrors" :text="MIRROR_TIP" />
+                </label>
+                <input
+                  :id="`mirror-${src.name}`"
+                  v-model="mirrorDraft"
+                  type="url"
+                  inputmode="url"
+                  class="field w-full text-[14px]"
+                  placeholder="https://www.gutenberg.org"
+                  @keydown.enter.prevent="saveMirror(src)"
+                  @blur="saveMirror(src)"
+                />
+                <span
+                  class="mt-1 block text-[12px]"
+                  :class="mirrorState === 'error' ? 'text-danger' : 'text-ink-muted'"
+                  aria-live="polite"
+                >
+                  {{ mirrorState === 'error' ? mirrorError : mirrorState === 'saving' ? 'Saving…' : mirrorState === 'saved' ? 'Saved' : '' }}
+                </span>
+              </div>
+            </div>
+          </fieldset>
         </div>
       </section>
 

@@ -33,6 +33,7 @@ const router = createRouter({
       component: () => import('@/views/ReaderView.vue'),
       meta: { fullscreen: true },
     },
+    { path: '/discover', name: 'discover', component: () => import('@/views/DiscoverView.vue') },
     { path: '/kindle', name: 'kindle', component: () => import('@/views/KindleView.vue') },
     { path: '/jobs', name: 'jobs', component: () => import('@/views/JobsView.vue') },
     { path: '/settings', name: 'settings', component: () => import('@/views/SettingsView.vue') },

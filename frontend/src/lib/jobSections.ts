@@ -10,7 +10,13 @@ export interface JobSections {
   finishedEarlier: Job[]
 }
 
-const key = (j: Job) => `${j.type}:${j.asset_id ?? `job${j.id}`}`
+/** What a job works on, so a newer job for the same thing supersedes an old failure. */
+function subject(j: Job): string | null {
+  if (j.type === 'fetch') return `${j.payload.library_id}:${j.payload.entry_id}`
+  if (j.type === 'catalog_sync') return String(j.payload.source)
+  return j.asset_id === null ? null : String(j.asset_id)
+}
+const key = (j: Job) => `${j.type}:${subject(j) ?? `job${j.id}`}`
 const endOf = (j: Job) => j.finished_at ?? j.created_at
 
 export function jobSections(items: Job[], now = new Date(), earlierLimit = 30): JobSections {
@@ -21,7 +27,7 @@ export function jobSections(items: Job[], now = new Date(), earlierLimit = 30): 
   const finished: Job[] = []
   for (const j of items) {
     if (j.status === 'queued' || j.status === 'running') continue
-    if (j.status === 'failed' && j.asset_id !== null && latest.get(key(j)) === j.id) attention.push(j)
+    if (j.status === 'failed' && subject(j) !== null && latest.get(key(j)) === j.id) attention.push(j)
     else finished.push(j)
   }
   finished.sort((a, b) => endOf(b).localeCompare(endOf(a)))

@@ -56,6 +56,8 @@ const JOB_TYPES: Record<string, string> = {
   writeback: 'EPUB update',
   send: 'Send',
   compress: 'Compress',
+  fetch: 'Download',
+  catalog_sync: 'Catalogue',
 }
 
 export function jobTypeLabel(type: string): string {

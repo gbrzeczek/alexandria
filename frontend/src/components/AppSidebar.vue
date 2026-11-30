@@ -168,8 +168,9 @@ function deleteFolder(node: FolderNode) {
 }
 
 const isJobs = computed(() => route.name === 'jobs')
-// Global pages (Kindle, Jobs, Settings) keep the last library in the sidebar but don't mark it current.
-const inLibrary = computed(() => !['jobs', 'settings', 'kindle'].includes(String(route.name)))
+// Global pages (Discover, Kindle, Jobs, Settings) keep the last library in the sidebar but don't mark it current.
+const inLibrary = computed(() => !['jobs', 'settings', 'kindle', 'discover'].includes(String(route.name)))
+const isDiscover = computed(() => route.name === 'discover')
 const isKindle = computed(() => route.name === 'kindle')
 const isSettings = computed(() => route.name === 'settings')
 const jobsLabel = computed(() =>
@@ -211,6 +212,16 @@ const isFavorites = computed(() => route.name === 'favorites')
         </RouterLink>
       </div>
     </template>
+    <div class="nav-row">
+      <span class="nav-dot" :class="{ 'is-active': isDiscover }" />
+      <RouterLink
+        :to="{ name: 'discover', query: activeFolderId !== null ? { folder: activeFolderId } : {} }"
+        class="nav-link flex-1"
+        :class="{ 'is-active': isDiscover }"
+      >
+        Discover
+      </RouterLink>
+    </div>
     <div class="nav-row">
       <span class="nav-dot" :class="{ 'is-active': isKindle }" />
       <RouterLink :to="{ name: 'kindle' }" class="nav-link flex-1" :class="{ 'is-active': isKindle }">

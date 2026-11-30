@@ -85,6 +85,14 @@ export interface BookDetail extends Book {
   asset: Asset
   folder_path: Folder[]
   also_in: LibraryRef[]
+  /** Where Discover fetched the file from; null for uploads. */
+  source: BookSource | null
+}
+
+export interface BookSource {
+  ref: string
+  label: string
+  url: string | null
 }
 
 export interface BookPage {
@@ -169,7 +177,15 @@ export const SUPPORTED_FORMATS = ['epub', 'mobi', 'azw3', 'pdf', 'fb2', 'docx', 
 // --- Jobs -----------------------------------------------------------------------------------
 
 export type JobStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled'
-export type JobType = 'convert' | 'enrich' | 'cover' | 'writeback' | 'send' | 'compress'
+export type JobType =
+  | 'convert'
+  | 'enrich'
+  | 'cover'
+  | 'writeback'
+  | 'send'
+  | 'compress'
+  | 'fetch'
+  | 'catalog_sync'
 export type ConvertMode = 'auto' | 'calibre' | 'ai_structured' | 'ai_agentic'
 
 export interface Job {
@@ -428,4 +444,77 @@ export interface AuthSettingsUpdate {
   mode?: AuthMode | null
   current_password?: string | null
   new_password?: string | null
+}
+
+// --- Discover (SPEC §3.10) -----------------------------------------------------------------
+
+export interface DiscoverSource {
+  name: string
+  label: string
+  kind: 'wolnelektury' | 'gutenberg' | string
+  enabled: boolean
+  synced_at: string | null
+  entry_count: number
+  last_error: string | null
+  /** Gutenberg only: the download mirror (null = www.gutenberg.org). */
+  mirror_url: string | null
+  syncing: boolean
+}
+
+export interface DiscoverSourcePatch {
+  enabled?: boolean
+  mirror_url?: string | null
+}
+
+export interface DiscoverResult {
+  id: number
+  source: string
+  source_label: string
+  source_id: string
+  title: string
+  author: string | null
+  author_death_year: number | null
+  language: string | null
+  year: number | null
+  subjects: string | null
+  license: string | null
+  cover_url: string | null
+  cover_color: string | null
+  formats: string[]
+  url: string | null
+  /** Public domain by US rules only: may still be protected in the EU (life + 70 years). */
+  eu_note: boolean
+  in_library_book_id: number | null
+}
+
+export interface DiscoverPage {
+  items: DiscoverResult[]
+  total: number
+  /** Enabled sources whose catalogue has not been downloaded yet. */
+  pending_sources: string[]
+}
+
+export interface DiscoverQuery {
+  q: string
+  library_id?: number
+  source?: string[]
+  language?: string
+  limit?: number
+  offset?: number
+}
+
+export interface DiscoverFetchRequest {
+  library_id: number
+  entry_id: number
+  folder_id?: number | null
+  format?: string
+}
+
+/** `result` of a `fetch` job (read through `Job.book_id` in the UI). */
+export interface FetchResult {
+  status: 'added' | 'skipped'
+  book_id: number
+  existing_book_id: number | null
+  format: string
+  downloaded_from: string
 }
