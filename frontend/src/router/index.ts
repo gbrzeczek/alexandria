@@ -1,5 +1,6 @@
 import { nextTick } from 'vue'
 import { createRouter, createWebHistory } from 'vue-router'
+import { hasPendingUpdate } from '@/lib/pwa'
 import { useAuthStore } from '@/stores/auth'
 import LibraryView from '@/views/LibraryView.vue'
 
@@ -50,6 +51,16 @@ const router = createRouter({
     }
     return { top: 0 }
   },
+})
+
+// A newer build took over in the background (installed apps stay open for days): load it on
+// the next navigation, as a full page load, instead of mixing chunks from two builds.
+router.beforeEach((to, from) => {
+  if (from.matched.length > 0 && hasPendingUpdate()) {
+    window.location.assign(to.fullPath)
+    return false
+  }
+  return true
 })
 
 // Auth guard: enforce first-run setup and optional password login.
