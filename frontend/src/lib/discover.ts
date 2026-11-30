@@ -66,8 +66,6 @@ export function sourceStatus(s: DiscoverSource, formatDate: (iso: string) => str
   if (s.syncing) return { text: s.synced_at ? 'Refreshing the catalogue…' : 'Downloading the catalogue…', danger: false }
   if (s.last_error) return { text: s.last_error, danger: true }
   if (!s.synced_at) return { text: s.enabled ? 'Catalogue not downloaded yet' : 'Off', danger: false }
-  return {
-    text: `${s.entry_count.toLocaleString('en-GB')} books · updated ${formatDate(s.synced_at)}`,
-    danger: false,
-  }
+  const count = `${s.entry_count.toLocaleString('en-GB')} books${s.partial ? ' (only the first part of a large catalogue)' : ''}`
+  return { text: `${count} · updated ${formatDate(s.synced_at)}`, danger: false }
 }

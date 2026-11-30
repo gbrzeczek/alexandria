@@ -16,6 +16,8 @@ import {
   type SMTPSettingsPatch,
 } from '@/api'
 import { discoverApi, type DiscoverSource } from '@/api'
+import AddCatalogueDialog from '@/components/AddCatalogueDialog.vue'
+import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import InfoTip from '@/components/InfoTip.vue'
 import { sourceStatus } from '@/lib/discover'
 import { formatRelative } from '@/lib/format'
@@ -344,6 +346,31 @@ async function refreshCatalogue(source: DiscoverSource) {
     replaceSource(source)
     discoverError.value = (e as Error).message
   }
+}
+
+const addingCatalogue = ref(false)
+const removingSource = ref<DiscoverSource | null>(null)
+const removeOpen = computed({
+  get: () => removingSource.value !== null,
+  set: (v) => {
+    if (!v) removingSource.value = null
+  },
+})
+
+function sourceTip(src: DiscoverSource): string | null {
+  if (SOURCE_TIPS[src.kind]) return SOURCE_TIPS[src.kind] ?? null
+  return src.url ? `OPDS catalogue at ${src.url}. Only free downloads are listed.` : null
+}
+
+function onCatalogueAdded(source: DiscoverSource) {
+  setSources([...discoverSources.value, source])
+}
+
+async function doRemoveSource() {
+  const src = removingSource.value
+  if (!src) return
+  await discoverApi.removeSource(src.name)
+  setSources(discoverSources.value.filter((s) => s.name !== src.name))
 }
 
 async function saveMirror(source: DiscoverSource) {
@@ -880,7 +907,7 @@ async function disablePassword() {
                   @change="toggleSource(src, ($event.target as HTMLInputElement).checked)"
                 />
                 <label :for="`source-${src.name}`" class="flex-1 cursor-pointer text-[14px]">{{ src.label }}</label>
-                <InfoTip v-if="SOURCE_TIPS[src.kind]" :label="`About ${src.label}`" :text="SOURCE_TIPS[src.kind] ?? ''" />
+                <InfoTip v-if="sourceTip(src)" :label="`About ${src.label}`" :text="sourceTip(src) ?? ''" />
                 <button
                   v-if="src.enabled"
                   type="button"
@@ -889,6 +916,15 @@ async function disablePassword() {
                   @click="refreshCatalogue(src)"
                 >
                   Refresh catalogue
+                </button>
+                <button
+                  v-if="src.removable"
+                  type="button"
+                  class="link text-[15px]"
+                  :disabled="src.syncing"
+                  @click="removingSource = src"
+                >
+                  Remove
                 </button>
               </div>
               <p
@@ -923,7 +959,19 @@ async function disablePassword() {
               </div>
             </div>
           </fieldset>
+          <button type="button" class="btn btn-secondary mt-3" @click="addingCatalogue = true">
+            Add OPDS catalogue…
+          </button>
         </div>
+        <AddCatalogueDialog v-model:open="addingCatalogue" @added="onCatalogueAdded" />
+        <ConfirmDialog
+          v-model:open="removeOpen"
+          :title="`Remove ${removingSource?.label ?? 'catalogue'}?`"
+          message="Its books disappear from Discover. Books you already added stay in your libraries."
+          confirm-label="Remove"
+          danger
+          :action="doRemoveSource"
+        />
       </section>
 
       <section v-if="settings.data && auth.status" id="access" class="settings-section !border-b-0" aria-labelledby="access-h">

@@ -4,12 +4,17 @@ import type {
   DiscoverPage,
   DiscoverQuery,
   DiscoverSource,
+  DiscoverSourceCreate,
   DiscoverSourcePatch,
   JobDetail,
 } from './types'
 
 export const discoverApi = {
   sources: () => request<DiscoverSource[]>('GET', '/discover/sources'),
+  /** Adds an OPDS catalogue and queues its first sync. */
+  addSource: (body: DiscoverSourceCreate) => request<DiscoverSource>('POST', '/discover/sources', { body }),
+  /** OPDS catalogues only; built-in sources can be turned off instead. */
+  removeSource: (name: string) => request<void>('DELETE', `/discover/sources/${name}`),
   updateSource: (name: string, body: DiscoverSourcePatch) =>
     request<DiscoverSource>('PATCH', `/discover/sources/${name}`, { body }),
   /** Queues a `catalog_sync` job (the catalogue downloads in the background). */

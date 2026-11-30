@@ -451,14 +451,25 @@ export interface AuthSettingsUpdate {
 export interface DiscoverSource {
   name: string
   label: string
-  kind: 'wolnelektury' | 'gutenberg' | string
+  kind: 'wolnelektury' | 'gutenberg' | 'opds' | string
   enabled: boolean
   synced_at: string | null
   entry_count: number
   last_error: string | null
   /** Gutenberg only: the download mirror (null = www.gutenberg.org). */
   mirror_url: string | null
+  /** OPDS only: the catalogue's address. */
+  url: string | null
   syncing: boolean
+  /** The last sync stopped at its page limit: only part of the catalogue is searchable. */
+  partial: boolean
+  /** OPDS catalogues can be removed; built-in sources only turned off. */
+  removable: boolean
+}
+
+export interface DiscoverSourceCreate {
+  url: string
+  label?: string | null
 }
 
 export interface DiscoverSourcePatch {

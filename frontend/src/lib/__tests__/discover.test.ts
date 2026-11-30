@@ -86,7 +86,10 @@ describe('Discover rows', () => {
       entry_count: 0,
       last_error: null,
       mirror_url: null,
+      url: null,
       syncing: false,
+      partial: false,
+      removable: false,
     }
     const fmt = () => '30 Nov 2026'
     expect(sourceStatus(src, fmt).text).toBe('Catalogue not downloaded yet')
@@ -94,6 +97,9 @@ describe('Discover rows', () => {
     expect(sourceStatus({ ...src, last_error: 'HTTP 503' }, fmt)).toEqual({ text: 'HTTP 503', danger: true })
     expect(sourceStatus({ ...src, synced_at: 'x', entry_count: 75310 }, fmt).text).toBe(
       '75,310 books · updated 30 Nov 2026',
+    )
+    expect(sourceStatus({ ...src, synced_at: 'x', entry_count: 2000, partial: true }, fmt).text).toBe(
+      '2,000 books (only the first part of a large catalogue) · updated 30 Nov 2026',
     )
   })
 
