@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import type { Plugin } from 'vite'
+import { splashLinks } from './splash'
 
 /**
  * Emits `sw.js` (from pwa/sw.js) on `vite build`, with the bundle's files to precache and a
@@ -22,6 +23,16 @@ export function serviceWorker(): Plugin {
         .replace('__BUILD_VERSION__', version)
         .replace('__PRECACHE_URLS__', JSON.stringify(files.map((f) => `/${f}`)))
       this.emitFile({ type: 'asset', fileName: 'sw.js', source })
+    },
+  }
+}
+
+/** iOS launch screens: one `apple-touch-startup-image` per device size (pwa/splash-devices.json). */
+export function launchScreens(): Plugin {
+  return {
+    name: 'alexandria:launch-screens',
+    transformIndexHtml(html) {
+      return html.replace('<!-- ios-launch-screens -->', splashLinks())
     },
   }
 }

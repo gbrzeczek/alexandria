@@ -170,6 +170,7 @@ Target runtime: single Docker container on modest home-server hardware (e.g., In
 - **Component base:** Headless primitives (Reka UI or Ark UI) styled with the tokens above; no off-the-shelf themed component kit.
 - **Installable app (PWA, iOS first):** The SPA installs to the home screen and runs standalone.
   - `public/manifest.webmanifest` (standalone, parchment background and theme colour) plus the `apple-*` tags iOS reads instead of the manifest: `apple-touch-icon` (180 px), web-app-capable, title, `default` status bar. Icons (`public/icons/`: 180, 192, 512 and a maskable 512) are the parchment EB Garamond "A" on oxblood.
+  - Launch screens (`public/splash/`): the oxblood "Alexandria" wordmark over a hairline on parchment, one PNG per device size listed in `frontend/pwa/splash-devices.json` (iPhones in portrait, iPads in both orientations); the build writes the matching `apple-touch-startup-image` links into `index.html`. Icons and launch screens are rendered by `node pwa/generate-images.cjs` (Playwright + Chromium) and committed; add new iOS devices to the JSON and rerun it.
   - `viewport-fit=cover`; the insets are `--safe-top/right/bottom/left` (`env(safe-area-inset-*)`). The sidebar and the drawer, the content area, fixed bars and toasts, dialogs and the full-screen reader pad themselves clear of the notch and the home indicator.
   - Touch: no tap highlight or double-tap delay; text fields are at least 16 px on iOS so focusing one never zooms the page; hover-only controls stay visible under `hover: none`. Installed, the document does not rubber-band and long-presses show no link previews (covers use long-press to select).
   - The status bar follows `theme-color`: parchment, or the reader's page colour while reading.
@@ -268,8 +269,8 @@ alexandria/
 │   │   ├── stores/         # Pinia stores (library, books, jobs, settings)
 │   │   ├── views/          # LibraryView, BookDetailView, ReaderView, DiscoverView, KindleView, JobsView, SettingsView
 │   │   └── main.ts
-│   ├── public/             # fonts, icons, manifest.webmanifest
-│   ├── pwa/                # service worker template + the Vite plugin that emits sw.js
+│   ├── public/             # fonts, icons, iOS launch screens (splash/), manifest.webmanifest
+│   ├── pwa/                # service worker template, Vite plugins (sw.js, launch-screen links), image generator
 │   ├── package.json
 │   └── vite.config.ts
 ├── Dockerfile

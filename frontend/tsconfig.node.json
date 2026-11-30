@@ -10,5 +10,5 @@
     "skipLibCheck": true,
     "types": ["node"]
   },
-  "include": ["vite.config.ts", "pwa/plugin.ts"]
+  "include": ["vite.config.ts", "pwa/plugin.ts", "pwa/splash.ts"]
 }
