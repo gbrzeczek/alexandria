@@ -135,7 +135,7 @@ function onLoad() {
 }
 .cover-duo + .cover-color {
   opacity: var(--cover-color-opacity, 0);
-  transition: opacity var(--duration-hover) var(--ease-calm);
+  transition: opacity var(--cover-color-transition, 140ms ease-out);
   will-change: opacity;
 }
 .cover-progress {

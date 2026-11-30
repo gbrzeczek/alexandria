@@ -651,17 +651,12 @@ defineExpose({ layout })
   -webkit-user-select: none;
   user-select: none;
 }
-.cover-lift {
-  transition: transform var(--duration-hover) var(--ease-calm);
-}
 .cover:hover .cover-lift,
 .cover:focus-visible .cover-lift,
-.cover.is-revealed .cover-lift {
-  transform: translateY(-2px);
-  --cover-color-opacity: 1;
-}
+.cover.is-revealed .cover-lift,
 .cover.is-selected .cover-lift {
   --cover-color-opacity: 1;
+  --cover-color-transition: var(--duration-overlay) ease-in;
 }
 .cover:focus-visible .cover-ring {
   box-shadow: 0 0 0 1.5px var(--color-accent);
@@ -693,9 +688,6 @@ defineExpose({ layout })
 .cover-grid.is-selecting .cover-overlay {
   opacity: 0;
   pointer-events: none;
-}
-.cover-grid.is-marquee .cover-lift {
-  transform: none;
 }
 .cover {
   -webkit-touch-callout: none;
@@ -740,10 +732,6 @@ defineExpose({ layout })
   /* The caption keeps only the favorite; reading and sending live on the book page. */
   .quick-btn:not(.fav) {
     display: none;
-  }
-  .cover-lift,
-  .cover:hover .cover-lift {
-    transform: none;
   }
   .cover .fav-mark {
     display: none;
@@ -870,13 +858,5 @@ defineExpose({ layout })
   background: color-mix(in srgb, var(--color-accent) 9%, transparent);
   border-radius: 1px;
   contain: strict;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .cover:hover .cover-lift,
-  .cover:focus-visible .cover-lift,
-  .cover.is-revealed .cover-lift {
-    transform: none;
-  }
 }
 </style>
