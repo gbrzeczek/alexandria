@@ -331,7 +331,11 @@ const isFavorites = computed(() => route.name === 'favorites')
   height: 100vh;
   height: 100dvh;
   overflow-y: auto;
-  width: var(--sidebar-w);
+  overscroll-behavior: contain;
+  width: calc(var(--sidebar-w) + var(--safe-left));
+  padding-top: calc(1.5rem + var(--safe-top));
+  padding-bottom: calc(1.25rem + var(--safe-bottom));
+  padding-left: calc(1.25rem + var(--safe-left));
   view-transition-name: sidebar;
 }
 /* Below md (phones, or a zoomed-in desktop) the sidebar becomes a slide-in drawer. */
@@ -340,7 +344,7 @@ const isFavorites = computed(() => route.name === 'favorites')
     position: fixed;
     left: 0;
     z-index: 50;
-    width: min(280px, 84vw);
+    width: calc(min(280px, 84vw) + var(--safe-left));
     transform: translateX(-100%);
     transition: transform 160ms var(--ease-calm);
     box-shadow: 0 0 40px -12px rgb(31 27 22 / 0.4);
@@ -382,6 +386,12 @@ const isFavorites = computed(() => route.name === 'favorites')
 .group:hover .add-btn,
 .add-btn:focus-visible {
   opacity: 1;
+}
+/* Touch screens have no hover to reveal them. */
+@media (hover: none) {
+  .add-btn {
+    opacity: 1;
+  }
 }
 .add-btn:hover {
   background: color-mix(in srgb, var(--color-line) 60%, transparent);

@@ -381,7 +381,7 @@ onActivated(() => {
     <Transition name="toast">
       <p
         v-if="status"
-        class="toast fixed bottom-7 z-30 rounded-[2px] bg-ink px-3.5 py-2 text-[13px] text-ground"
+        class="toast fixed z-30 rounded-[2px] bg-ink px-3.5 py-2 text-[13px] text-ground"
         :class="{ 'is-raised': selection.active.value }"
         role="status"
       >
@@ -465,7 +465,8 @@ header::after {
   opacity: 0;
 }
 .toast {
-  left: calc(var(--sidebar-w) + 16px);
+  bottom: calc(1.75rem + var(--safe-bottom));
+  left: calc(var(--sidebar-w) + var(--safe-left) + 16px);
   margin-left: min(40px, 3vw);
   transition: transform 200ms var(--ease-calm);
 }

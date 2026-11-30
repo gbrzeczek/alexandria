@@ -110,7 +110,7 @@ Target runtime: single Docker container on modest home-server hardware (e.g., In
 - Built into the Vue frontend (`epubjs`) to inspect converted EPUBs directly in the browser: a full-screen route (`/books/{id}/read`, no sidebar) that loads `GET /books/{id}/files/epub`.
 - Features:
   - Table of contents drawer (nested entries, the current chapter marked; the chapter title also sits in the header)
-  - Paginated and scrolled reading modes (arrow keys and Page Up/Down turn pages)
+  - Paginated and scrolled reading modes (arrow keys and Page Up/Down turn pages; on touch screens a horizontal swipe or a tap on the outer quarter of the page does, and on phones the arrow buttons give way to the text)
   - Adjustable font size (14–28 px) and Light / Sepia / Dark themes, text set in Literata (self-hosted, loaded into the book's iframe from `/fonts/reader.css`); books' scripts never run
   - Quick view toggle to open `original.pdf` (when the original is a PDF) side by side for conversion QA, in the browser's own PDF viewer (`GET /books/{id}/files/original?inline=true`); below ~900 px it replaces the EPUB instead
 - Reader preferences (mode, size, theme) persist per browser in `localStorage`; reading position (`reading_progress` and `reading_cfi`) persists on the book entry via `PUT /api/v1/books/{id}/progress`.
@@ -168,6 +168,12 @@ Target runtime: single Docker container on modest home-server hardware (e.g., In
   - Prefetch book detail data on cover hover/focus so opening a book feels instant.
   - Respect `prefers-reduced-motion`: replace movement with short opacity fades or none.
 - **Component base:** Headless primitives (Reka UI or Ark UI) styled with the tokens above; no off-the-shelf themed component kit.
+- **Installable app (PWA, iOS first):** The SPA installs to the home screen and runs standalone.
+  - `public/manifest.webmanifest` (standalone, parchment background and theme colour) plus the `apple-*` tags iOS reads instead of the manifest: `apple-touch-icon` (180 px), web-app-capable, title, `default` status bar. Icons (`public/icons/`: 180, 192, 512 and a maskable 512) are the parchment EB Garamond "A" on oxblood.
+  - `viewport-fit=cover`; the insets are `--safe-top/right/bottom/left` (`env(safe-area-inset-*)`). The sidebar and the drawer, the content area, fixed bars and toasts, dialogs and the full-screen reader pad themselves clear of the notch and the home indicator.
+  - Touch: no tap highlight or double-tap delay; text fields are at least 16 px on iOS so focusing one never zooms the page; hover-only controls stay visible under `hover: none`. Installed, the document does not rubber-band and long-presses show no link previews (covers use long-press to select).
+  - The status bar follows `theme-color`: parchment, or the reader's page colour while reading.
+  - Service worker (`frontend/pwa/sw.js`, emitted as `/sw.js` by `vite build` with the bundle's file list and a build version; never in dev): precaches the app shell; navigations go to the network first (bounded wait) and fall back to the shell so the app opens offline; hashed `/assets/` are cache-first; fonts and icons are stale-while-revalidate; `/api/` is never intercepted. A new build replaces the old cache, and a page that is still open loads the new build on its next navigation. The server sends `Cache-Control: no-cache` for `index.html`, `sw.js` and the manifest and `immutable` for `/assets/`.
 
 ### 3.10 Discover (Open Libraries)
 - **Sources:** public-domain and freely licensed catalogues only, each a module in `services/discover/sources/` (`sync`, `formats`, `downloads`, `cover`, `page_url`). Built in: **Wolne Lektury** (`/api/parent_books/`, about 2,500 top-level works; the poems and chapters of collections are left out because the collections are listed; no ETag, so an unchanged catalogue is recognised by its SHA-256; file links and the full cover from `/api/books/<slug>/` at fetch time, cached a day) and **Project Gutenberg** (the daily `pg_catalog.csv.gz` dump, requested with `If-None-Match`/`If-Modified-Since`; `Text` entries only; Gutenberg asks robots not to crawl its website), plus **OPDS catalogues**: one default, **Ebooks libres et gratuits** (French public-domain texts, about 3,300 books, listed but off), and any the operator adds by address. Unlicensed sources (IRC/XDCC bots, torrents, shadow libraries) and scraping sites without an API or published catalogue are out of scope.
@@ -262,6 +268,8 @@ alexandria/
 │   │   ├── stores/         # Pinia stores (library, books, jobs, settings)
 │   │   ├── views/          # LibraryView, BookDetailView, ReaderView, DiscoverView, KindleView, JobsView, SettingsView
 │   │   └── main.ts
+│   ├── public/             # fonts, icons, manifest.webmanifest
+│   ├── pwa/                # service worker template + the Vite plugin that emits sw.js
 │   ├── package.json
 │   └── vite.config.ts
 ├── Dockerfile

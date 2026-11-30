@@ -30,6 +30,7 @@ import {
   type ReaderPrefs,
   type TocEntry,
 } from '@/lib/reader'
+import { isTap, setThemeColor, swipeDirection, tapZone, type TurnDirection } from '@/lib/pwa'
 import { readPref, writePref } from '@/lib/storage'
 import { useBooksStore } from '@/stores/books'
 
@@ -44,6 +45,8 @@ const isPdf = computed(() => summary.value?.format === 'pdf')
 const prefs = ref<ReaderPrefs>(normalizePrefs(readPref('reader', null)))
 watch(prefs, (p) => writePref('reader', p), { deep: true })
 const theme = computed(() => themeOf(prefs.value.theme))
+// The status bar (installed app) and browser chrome take the page colour of the reader.
+watch(theme, (t) => setThemeColor(t.background), { immediate: true })
 
 const viewer = ref<HTMLElement | null>(null)
 const state = ref<'loading' | 'ready' | 'error'>('loading')
@@ -131,6 +134,8 @@ function applyStyles() {
     ...bookStyles(t),
     'body, p, div, li, blockquote, span, td': { 'font-family': "Literata, Georgia, serif !important" },
     body: { ...bookStyles(t).body, 'line-height': '1.7 !important', padding: '0 4px !important' },
+    // Quick margin taps turn pages: never let a double tap zoom the page (iOS).
+    html: { 'touch-action': 'manipulation', '-webkit-text-size-adjust': '100%' },
   })
   rendition.themes.select(t.id)
   rendition.themes.fontSize(`${prefs.value.size}px`)
@@ -153,6 +158,8 @@ function render(target?: string) {
   )
   rendition.on('relocated', recordLocation)
   rendition.on('keyup', onKey)
+  rendition.on('touchstart', onTouchStart)
+  rendition.on('touchend', onTouchEnd)
   applyStyles()
   rendition.display(target).catch(() => rendition?.display())
 }
@@ -228,6 +235,35 @@ function next() {
   rendition?.next()
 }
 
+// Touch: swipe across the page, or tap its outer margins, to turn it (paginated layout only).
+let touchStart: { x: number; y: number; t: number } | null = null
+
+function onTouchStart(e: TouchEvent) {
+  const t = e.touches.length === 1 ? e.touches[0] : undefined
+  touchStart = t ? { x: t.clientX, y: t.clientY, t: e.timeStamp } : null
+}
+
+function onTouchEnd(e: TouchEvent, contents?: { window?: Window }) {
+  const start = touchStart
+  touchStart = null
+  const t = e.changedTouches[0]
+  if (!start || !t || prefs.value.flow !== 'paginated') return
+  const move = { dx: t.clientX - start.x, dy: t.clientY - start.y, dt: e.timeStamp - start.t }
+  const win = contents?.window
+  if (win?.getSelection()?.toString()) return // selecting text
+  let direction: TurnDirection | null = swipeDirection(move)
+  if (!direction && isTap(move) && !(e.target as Element | null)?.closest?.('a')) {
+    // Touch coordinates are relative to the book's iframe, which may be wider than the page.
+    const frame = (win?.frameElement as HTMLElement | null)?.getBoundingClientRect()
+    const page = viewer.value?.getBoundingClientRect()
+    if (frame && page) direction = tapZone(frame.left + t.clientX, page.left, page.width)
+  }
+  if (!direction) return
+  if (e.cancelable) e.preventDefault() // no synthetic click on what was under the finger
+  if (direction === 'next') next()
+  else prev()
+}
+
 function go(entry: TocEntry) {
   tocOpen.value = false
   rendition?.display(entry.href)
@@ -251,6 +287,7 @@ onMounted(() => {
 })
 onBeforeUnmount(() => {
   flushProgress(true)
+  setThemeColor(null)
   window.removeEventListener('keyup', onKey)
   window.removeEventListener('pagehide', onPageHide)
   rendition?.destroy()
@@ -374,7 +411,7 @@ function back() {
 
     <div class="flex min-h-0 flex-1" :class="{ 'with-pdf': showPdf }">
       <section class="epub-pane relative flex min-h-0 min-w-0 flex-1 flex-col" aria-label="EPUB">
-        <div class="flex min-h-0 flex-1 items-stretch justify-center gap-2 px-3 pb-2 pt-8 max-sm:px-1 max-sm:pt-4">
+        <div class="flex min-h-0 flex-1 items-stretch justify-center gap-2 px-3 pb-2 pt-8 max-sm:px-4 max-sm:pt-4">
           <button
             v-if="prefs.flow === 'paginated'"
             type="button"
@@ -452,6 +489,8 @@ function back() {
 
 <style scoped>
 .reader {
+  /* Full screen on phones: keep the bars clear of the notch and the home indicator. */
+  padding: var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left);
   background: var(--r-bg);
   color: var(--r-text);
   transition:
@@ -513,6 +552,12 @@ function back() {
   opacity: 0.2;
   cursor: default;
 }
+/* Phones: swipes and margin taps turn the page, so the text gets the arrows' width. */
+@media (pointer: coarse) and (max-width: 640px) {
+  .page-btn {
+    display: none;
+  }
+}
 .viewer {
   transition: opacity 200ms var(--ease-calm);
 }
@@ -553,6 +598,8 @@ function back() {
   color: var(--color-ground);
 }
 .toc-drawer {
+  width: calc(min(340px, 86vw) + var(--safe-left));
+  padding: var(--safe-top) 0 var(--safe-bottom) var(--safe-left);
   background: var(--color-ground-raised);
   border-right: 0.5px solid var(--color-line);
   box-shadow: 0 0 40px -12px rgb(31 27 22 / 0.4);

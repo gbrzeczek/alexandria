@@ -29,7 +29,7 @@ function onOpenAutoFocus(event: Event) {
       <DialogOverlay class="anim-fade fixed inset-0 z-40 bg-ink/25" />
       <DialogContent
         @open-auto-focus="onOpenAutoFocus"
-        class="anim-pop panel fixed left-1/2 top-[12vh] z-50 flex max-h-[80vh] w-[calc(100vw-32px)] -translate-x-1/2 flex-col gap-5 px-7 py-6 text-ink focus:outline-none"
+        class="anim-pop panel fixed left-1/2 top-[max(12dvh,calc(var(--safe-top)+16px))] z-50 flex max-h-[min(80dvh,calc(100dvh-var(--safe-top)-var(--safe-bottom)-32px))] w-[calc(100vw-32px)] -translate-x-1/2 flex-col gap-5 px-7 py-6 text-ink focus:outline-none"
         :style="{ maxWidth: `${width}px` }"
         v-bind="description ? {} : { 'aria-describedby': undefined }"
       >

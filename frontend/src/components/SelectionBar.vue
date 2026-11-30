@@ -18,11 +18,11 @@ defineEmits<{
   <Transition name="bar">
     <div
       v-if="count > 0"
-      class="selection-bar fixed bottom-6 z-30 flex items-center gap-1 rounded-[3px] bg-ink py-1.5 pl-4 pr-1.5 text-[13px] text-ground shadow-[0_18px_40px_-18px_rgb(31_27_22/0.6)]"
+      class="selection-bar fixed z-30 flex items-center gap-1 rounded-[3px] bg-ink py-1.5 pl-4 pr-1.5 text-[13px] text-ground shadow-[0_18px_40px_-18px_rgb(31_27_22/0.6)]"
       role="toolbar"
       aria-label="Selected books"
     >
-      <span class="mr-2 whitespace-nowrap tabular-nums">{{ count }} selected</span>
+      <span class="mr-2 whitespace-nowrap tabular-nums">{{ count }}<span class="sel-word"> selected</span></span>
       <button type="button" class="bar-btn" @click="$emit('send')">
         <AppIcon name="send" :size="16" />Send to Kindle
       </button>
@@ -59,6 +59,7 @@ defineEmits<{
 
 <style scoped>
 .selection-bar {
+  bottom: calc(1.5rem + var(--safe-bottom));
   left: calc(var(--sidebar-w, 0px) + (100vw - var(--sidebar-w, 0px)) / 2);
   transform: translateX(-50%);
 }
@@ -96,6 +97,32 @@ button.bar-btn:hover {
   .bar-btn {
     font-size: 0;
     gap: 0;
+  }
+}
+/* Phones: the bar spans the screen (inside the safe area) and its icons share the width. */
+@media (max-width: 640px) {
+  .selection-bar {
+    left: calc(var(--safe-left) + 12px);
+    right: calc(var(--safe-right) + 12px);
+    justify-content: space-between;
+    gap: 0;
+    padding-left: 12px;
+    transform: none;
+  }
+  .bar-btn {
+    min-width: 36px;
+    min-height: 40px;
+    justify-content: center;
+    padding: 0 6px;
+  }
+  .bar-enter-from,
+  .bar-leave-to {
+    transform: translateY(16px);
+  }
+}
+@media (max-width: 400px) {
+  .sel-word {
+    display: none;
   }
 }
 </style>

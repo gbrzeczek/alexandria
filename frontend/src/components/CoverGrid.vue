@@ -647,6 +647,9 @@ defineExpose({ layout })
 }
 .cover {
   contain: layout style;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
 }
 .cover-lift {
   transition: transform var(--duration-hover) var(--ease-calm);

@@ -58,7 +58,7 @@ watch(
 
 <template>
   <TooltipProvider :delay-duration="300" :skip-delay-duration="200">
-    <div class="app-shell flex min-h-screen">
+    <div class="app-shell flex min-h-dvh">
       <AppSidebar v-if="!route.meta.fullscreen" class="shrink-0" :class="{ 'is-open': ui.navOpen }" />
       <div
         class="nav-scrim fixed inset-0 z-40 bg-ink/25 md:hidden"
@@ -66,7 +66,7 @@ watch(
         aria-hidden="true"
         @click="ui.navOpen = false"
       />
-      <main class="content min-w-0 flex-1">
+      <main class="content min-w-0 flex-1" :class="{ 'is-fullscreen': route.meta.fullscreen }">
         <p v-if="auth.error || error" class="px-14 pt-10 text-[14px] text-danger">
           Could not reach the Alexandria server: {{ auth.error ?? error }}
         </p>
@@ -91,6 +91,17 @@ watch(
 }
 .content {
   view-transition-name: content;
+}
+/* Keep content clear of the notch (landscape) and the home indicator. The sidebar pads its own
+   edge; full-screen views (the reader) handle the insets themselves. */
+.content:not(.is-fullscreen) {
+  padding-right: var(--safe-right);
+  padding-bottom: var(--safe-bottom);
+}
+@media (max-width: 767px) {
+  .content:not(.is-fullscreen) {
+    padding-left: var(--safe-left);
+  }
 }
 .nav-scrim {
   opacity: 0;

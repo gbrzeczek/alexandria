@@ -43,6 +43,7 @@ Alexandria is a self-hosted, single-operator, multi-library ebook manager (FastA
 - Use Vue 3 Composition API with `<script setup lang="ts">` and strict TypeScript types.
 - Centralize HTTP calls in `frontend/src/api/` with shared TypeScript interfaces matching backend schemas.
 - Run typecheck (`vue-tsc --noEmit`), build (`npm run build`), and tests after frontend changes.
+- PWA (SPEC §3.9): the app must stay usable installed on an iPhone. Fixed or full-screen UI pads itself with `--safe-top/right/bottom/left`; use `dvh`, not `vh`, for viewport heights; don't hide controls behind `:hover` without a `hover: none` fallback. The service worker (`pwa/sw.js`) never intercepts `/api/`; it only exists in production builds, so check PWA behaviour against `npm run build` served by the backend, not the dev server.
 
 ## Standard Commands
 
