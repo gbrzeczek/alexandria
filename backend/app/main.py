@@ -5,9 +5,10 @@ from contextlib import asynccontextmanager
 from datetime import timedelta
 from pathlib import Path
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Request, Response
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.types import Scope
 
 from app.api.router import api_router
 from app.core.config import Settings, get_settings
@@ -115,17 +116,33 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     return app
 
 
+# The app shell, the service worker and the web app manifest must be revalidated on every load,
+# or an installed app (PWA) keeps starting an old build; hashed bundle files never change.
+_REVALIDATE = {"Cache-Control": "no-cache"}
+_IMMUTABLE = "public, max-age=31536000, immutable"
+_REVALIDATED_FILES = {"index.html", "sw.js", "manifest.webmanifest"}
+
+
+class _ImmutableFiles(StaticFiles):
+    async def get_response(self, path: str, scope: Scope) -> Response:
+        response = await super().get_response(path, scope)
+        if response.status_code == 200:
+            response.headers["Cache-Control"] = _IMMUTABLE
+        return response
+
+
 def _mount_spa(app: FastAPI, static_dir: Path) -> None:
     index = static_dir / "index.html"
     if (static_dir / "assets").is_dir():
-        app.mount("/assets", StaticFiles(directory=static_dir / "assets"), name="assets")
+        app.mount("/assets", _ImmutableFiles(directory=static_dir / "assets"), name="assets")
 
     @app.get("/{full_path:path}", include_in_schema=False)
     async def spa(full_path: str) -> FileResponse:
         candidate = (static_dir / full_path).resolve()
         if full_path and candidate.is_file() and candidate.is_relative_to(static_dir.resolve()):
-            return FileResponse(candidate)
-        return FileResponse(index)
+            headers = _REVALIDATE if candidate.name in _REVALIDATED_FILES else None
+            return FileResponse(candidate, headers=headers)
+        return FileResponse(index, headers=_REVALIDATE)
 
 
 app = create_app()
