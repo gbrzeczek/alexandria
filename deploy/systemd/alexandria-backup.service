@@ -1,0 +1,9 @@
+[Unit]
+Description=Alexandria nightly backup (encrypted SQLite + R2 files copy)
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=__DEPLOY_USER__
+ExecStart=__DEPLOY_DIR__/scripts/backup.sh

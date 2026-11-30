@@ -22,7 +22,9 @@ data/
 *.db-shm
 .env
 .env.*
+deploy/.env
 !.env.example
+!.env.*.example
 
 # OS / Editor
 .DS_Store

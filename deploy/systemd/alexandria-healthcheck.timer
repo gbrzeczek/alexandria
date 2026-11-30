@@ -1,0 +1,10 @@
+[Unit]
+Description=Check Alexandria /api/v1/health every 5 minutes
+
+[Timer]
+OnBootSec=2m
+OnUnitActiveSec=5m
+AccuracySec=30s
+
+[Install]
+WantedBy=timers.target
