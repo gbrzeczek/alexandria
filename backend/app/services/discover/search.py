@@ -1,9 +1,11 @@
 """Discover search over the local catalogue index (SPEC §3.10). Never touches the network.
 
-Results come from ``discover_fts`` (diacritic-folded, every word prefix-matched): whole-word
-matches first, then by BM25. Each result says whether the active library
-already holds the book: exactly, when Discover fetched it (``books.source_ref``), else by ISBN or
-a confident title + author-surname match against the library's own full-text index.
+When a query is given, results come from ``discover_fts`` (diacritic-folded, every word
+prefix-matched): whole-word matches first, then by BM25. When the query is blank, entries are
+browsed across the enabled sources interleaved round-robin, preferring well-described works with
+authors and covers (and classic low-ID works on Project Gutenberg). Each result says whether the
+active library already holds the book: exactly, when Discover fetched it (``books.source_ref``),
+else by ISBN or a confident title + author-surname match against the library's own full-text index.
 """
 
 import re
@@ -40,36 +42,73 @@ def search(
         if not sources or s.name in sources
     }
     pending = [s.name for s in enabled.values() if s.synced_at is None]
-    match = match_expression(q)
-    if match is None or not enabled:
+    if not enabled:
         return DiscoverPage(items=[], total=0, pending_sources=pending)
 
-    where = ["discover_fts MATCH :match", "e.source IN (SELECT value FROM json_each(:sources))"]
     params: dict[str, object] = {
-        "match": match,
         "sources": "[" + ",".join(f'"{n}"' for n in enabled) + "]",
     }
+    common_where = ["e.source IN (SELECT value FROM json_each(:sources))"]
     if language:
-        where.append("e.language = :language")
+        common_where.append("e.language = :language")
         params["language"] = language.lower()[:16]
-    base = (
-        "FROM discover_fts JOIN discover_entries e ON e.id = discover_fts.rowid "
-        f"WHERE {' AND '.join(where)}"
-    )
-    total = session.execute(text(f"SELECT count(*) {base}"), params).scalar_one()
-    ids = [
-        r[0]
-        for r in session.execute(
-            text(
-                f"SELECT e.id {base} "
-                # Whole-word matches first ("pan tadeusz" is not "Pani … / Tadeusz …"), then
-                # BM25 with titles and authors weighted alike, subjects lightly.
-                "ORDER BY e.id IN (SELECT rowid FROM discover_fts WHERE discover_fts MATCH :exact) "
-                "DESC, bm25(discover_fts, 4.0, 4.0, 1.0), e.title LIMIT :limit OFFSET :offset"
-            ),
-            {**params, "exact": match.replace('"*', '"'), "limit": limit, "offset": offset},
+
+    if not q.strip():
+        where_sql = " AND ".join(common_where)
+        total = session.execute(
+            text(f"SELECT count(*) FROM discover_entries e WHERE {where_sql}"), params
+        ).scalar_one()
+        ids = [
+            r[0]
+            for r in session.execute(
+                text(
+                    "WITH ranked AS ("
+                    "  SELECT e.id, e.source, "
+                    "    ROW_NUMBER() OVER ("
+                    "      PARTITION BY e.source "
+                    "      ORDER BY "
+                    "        (e.author IS NOT NULL AND e.author != '') DESC, "
+                    "        (e.cover_url IS NOT NULL) DESC, "
+                    "        (e.subjects IS NOT NULL AND e.subjects != '') DESC, "
+                    "        CASE WHEN e.source = 'gutenberg' THEN CAST(e.source_id AS INTEGER) "
+                    "             ELSE 0 END ASC, "
+                    "        e.title COLLATE NOCASE ASC, "
+                    "        e.id ASC"
+                    "    ) AS rn "
+                    f"  FROM discover_entries e WHERE {where_sql}"
+                    ") "
+                    "SELECT id FROM ranked ORDER BY rn ASC, source ASC, id ASC "
+                    "LIMIT :limit OFFSET :offset"
+                ),
+                {**params, "limit": limit, "offset": offset},
+            )
+        ]
+    else:
+        match = match_expression(q)
+        if match is None:
+            return DiscoverPage(items=[], total=0, pending_sources=pending)
+        where = ["discover_fts MATCH :match", *common_where]
+        params["match"] = match
+        base = (
+            "FROM discover_fts JOIN discover_entries e ON e.id = discover_fts.rowid "
+            f"WHERE {' AND '.join(where)}"
         )
-    ]
+        total = session.execute(text(f"SELECT count(*) {base}"), params).scalar_one()
+        ids = [
+            r[0]
+            for r in session.execute(
+                text(
+                    f"SELECT e.id {base} "
+                    # Whole-word matches first ("pan tadeusz" is not "Pani … / Tadeusz …"), then
+                    # BM25 with titles and authors weighted alike, subjects lightly.
+                    "ORDER BY e.id IN ("
+                    "  SELECT rowid FROM discover_fts WHERE discover_fts MATCH :exact"
+                    ") DESC, bm25(discover_fts, 4.0, 4.0, 1.0), e.title "
+                    "LIMIT :limit OFFSET :offset"
+                ),
+                {**params, "exact": match.replace('"*', '"'), "limit": limit, "offset": offset},
+            )
+        ]
     if not ids:
         return DiscoverPage(items=[], total=total, pending_sources=pending)
 
