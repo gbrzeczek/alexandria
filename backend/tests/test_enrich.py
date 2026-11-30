@@ -341,7 +341,7 @@ def test_deleted_book_fails_its_job_cleanly(api: Api, worker: Worker, tmp_path: 
     job = api.c.post(f"{API}/books/{book_a}/enrich", json={"lookup": False}).json()
     api.c.delete(f"{API}/books/{book_a}")
     worker.drain()
-    assert job_detail(api, job["id"])["error_message"] == "The book was deleted"
+    assert job_detail(api, job["id"])["status"] == "cancelled"
 
 
 def test_epub_zip_is_still_valid_after_two_writebacks(

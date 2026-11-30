@@ -231,7 +231,7 @@ async function doDelete() {
   if (!library.value) return
   const res = await books.bulk(library.value.id, { book_ids: deleteIds.value, action: 'delete' })
   selection.clear()
-  announce(`Deleted ${plural(res.affected.length, 'book', 'books')}`)
+  announce(`Moved ${plural(res.affected.length, 'book', 'books')} to trash`)
   folders.load(library.value.id).catch(() => {})
 }
 
@@ -407,9 +407,9 @@ onActivated(() => {
       />
       <ConfirmDialog
         v-model:open="confirmDelete"
-        :title="`Delete ${plural(deleteIds.length, 'book', 'books')}?`"
-        message="They are removed from this library. Files used by another library are kept; the rest are deleted from disk."
-        confirm-label="Delete"
+        :title="`Move ${plural(deleteIds.length, 'book', 'books')} to trash?`"
+        message="They stay in Trash for 14 days before permanent removal. You can restore them any time before then."
+        confirm-label="Move to trash"
         danger
         :action="doDelete"
       />

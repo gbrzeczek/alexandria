@@ -313,6 +313,7 @@ async function doDelete() {
   await booksApi.remove(d.id)
   books.removeLocal([d.id])
   libraries.adjustCount(d.library_id, -1)
+  libraries.adjustTrashCount(d.library_id, 1)
   const lib = libraries.byId(d.library_id)
   if (lib) folders.load(lib.id).catch(() => {})
   router.replace(lib ? { name: 'library', params: { slug: lib.slug } } : { name: 'home' })
@@ -687,13 +688,9 @@ function back() {
       />
       <ConfirmDialog
         v-model:open="confirmDelete"
-        :title="`Delete ${detail.title}?`"
-        :message="
-          detail.also_in.length
-            ? 'It is removed from this library. The file stays, because another library still uses it.'
-            : 'It is removed from this library and its file is deleted from disk.'
-        "
-        confirm-label="Delete"
+        :title="`Move ${detail.title} to trash?`"
+        message="It stays in Trash for 14 days before permanent removal. You can restore it any time before then."
+        confirm-label="Move to trash"
         danger
         :action="doDelete"
       />

@@ -72,6 +72,7 @@ def enqueue_fetch(session: Session, worker: Worker, req: DiscoverFetchRequest) -
     if session.scalar(
         select(Book.id).where(
             Book.library_id == req.library_id,
+            Book.deleted_at.is_(None),
             Book.source_ref == f"{source.name}:{entry.source_id}",
         )
     ):

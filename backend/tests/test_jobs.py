@@ -156,8 +156,11 @@ def test_deleting_book_cancels_its_job(api: Api, worker: Worker, tmp_path: Path)
     book_id = api.add_book(lib["id"], "a.epub", epub_bytes(tmp_path))
     assert api.c.delete(f"{API}/books/{book_id}").status_code == 204
     (job,) = jobs(api)["items"]
-    assert job["status"] == "cancelled" and job["asset_id"] is None
+    assert job["status"] == "cancelled" and job["asset_id"] is not None
     assert worker.drain() == 0
+    assert api.c.delete(f"{API}/books/{book_id}", params={"permanent": True}).status_code == 204
+    (job,) = jobs(api)["items"]
+    assert job["asset_id"] is None
 
 
 # --- Worker mechanics with a fake handler ---------------------------------------------------

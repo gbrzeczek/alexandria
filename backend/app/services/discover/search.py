@@ -152,7 +152,9 @@ def in_library(session: Session, library_id: int, entries: list[DiscoverEntry]) 
     refs = {f"{e.source}:{e.source_id}": e.id for e in entries}
     for book_id, ref in session.execute(
         select(Book.id, Book.source_ref).where(
-            Book.library_id == library_id, Book.source_ref.in_(list(refs))
+            Book.library_id == library_id,
+            Book.deleted_at.is_(None),
+            Book.source_ref.in_(list(refs)),
         )
     ):
         found.setdefault(refs[ref], book_id)
@@ -161,7 +163,9 @@ def in_library(session: Session, library_id: int, entries: list[DiscoverEntry]) 
     if isbns:
         for book_id, isbn in session.execute(
             select(Book.id, Book.isbn).where(
-                Book.library_id == library_id, Book.isbn.in_(list(isbns))
+                Book.library_id == library_id,
+                Book.deleted_at.is_(None),
+                Book.isbn.in_(list(isbns)),
             )
         ):
             found.setdefault(isbns[isbn], book_id)
@@ -184,6 +188,7 @@ def _similar_book(session: Session, library_id: int, entry: DiscoverEntry) -> in
         select(Book.id, Book.title, Book.author)
         .where(
             Book.library_id == library_id,
+            Book.deleted_at.is_(None),
             Book.id.in_(
                 select(text("rowid"))
                 .select_from(text("books_fts"))

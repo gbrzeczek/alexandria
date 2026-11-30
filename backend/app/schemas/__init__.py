@@ -39,6 +39,7 @@ class LibraryOut(ORM):
     default_kindle_target_id: int | None
     created_at: datetime
     book_count: int = 0
+    trash_count: int = 0
 
 
 # --- Folders -------------------------------------------------------------------------------
@@ -119,6 +120,7 @@ class BookOut(ORM):
     cover_version: str | None = None
     created_at: datetime
     updated_at: datetime
+    deleted_at: datetime | None = None
     last_sent_at: datetime | None = None
     # Size of ``book.epub`` (what Send to Kindle mails before any shrinking).
     epub_size_bytes: int | None = None
@@ -158,6 +160,14 @@ class BookPage(BaseModel):
     total: int
     page: int
     limit: int
+
+
+class TrashPage(BookPage):
+    retention_days: int
+
+
+class EmptyTrashResponse(BaseModel):
+    purged: int
 
 
 class BookUpdate(BaseModel):
@@ -208,6 +218,8 @@ class BulkAction(StrEnum):
     convert = "convert"
     enrich = "enrich"
     delete = "delete"
+    restore = "restore"
+    purge = "purge"
 
 
 class BulkRequest(BaseModel):

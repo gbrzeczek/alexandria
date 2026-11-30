@@ -22,6 +22,7 @@ const router = createRouter({
     { path: '/', name: 'home', component: () => import('@/views/HomeView.vue') },
     { path: '/l/:slug', name: 'library', component: LibraryView },
     { path: '/l/:slug/favorites', name: 'favorites', component: LibraryView },
+    { path: '/l/:slug/trash', name: 'trash', component: () => import('@/views/TrashView.vue') },
     { path: '/l/:slug/folder/:folderId(\\d+)', name: 'folder', component: LibraryView },
     {
       path: '/books/:id(\\d+)',

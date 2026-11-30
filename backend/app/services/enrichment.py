@@ -199,7 +199,7 @@ class EnrichHandler:
         with self.db.sessionmaker() as s:
             job = s.get(Job, ctx.job_id)
             book = s.get(Book, job.book_id) if job and job.book_id else None
-            if job is None or book is None:
+            if job is None or book is None or book.deleted_at is not None:
                 raise JobError("The book was deleted")
             job_type = job.type
             snap = _Snapshot(
@@ -325,7 +325,7 @@ class EnrichHandler:
         # Apply what the file says first, so the lookup searches for the right book.
         with self.db.sessionmaker() as s:
             book = s.get(Book, snap.book_id)
-            if book is None:
+            if book is None or book.deleted_at is not None:
                 raise JobError("The book was deleted")
             changed = apply_auto(book, from_name, "filename")
             changed += apply_auto(book, ai, "ai")
@@ -401,7 +401,7 @@ class EnrichHandler:
             meta = Metadata(**{k: v for k, v in meta.to_dict().items() if k not in EDITION_FIELDS})
         with self.db.sessionmaker() as s:
             book = s.get(Book, snap.book_id)
-            if book is None:
+            if book is None or book.deleted_at is not None:
                 raise JobError("The book was deleted")
             changed = apply_auto(book, meta, source)
             if changed:
@@ -500,7 +500,7 @@ class EnrichHandler:
     def _writeback(self, ctx: JobContext, snap: _Snapshot) -> None:
         with self.db.sessionmaker() as s:
             book = s.get(Book, snap.book_id)
-            if book is None:
+            if book is None or book.deleted_at is not None:
                 raise JobError("The book was deleted")
             if not book.asset.epub_ready:
                 ctx.log("epub", "No EPUB yet; metadata goes in when it is converted")

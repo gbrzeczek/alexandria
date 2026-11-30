@@ -9,9 +9,11 @@ import type {
   BulkRequest,
   BulkResponse,
   ConvertRequest,
+  EmptyTrashResponse,
   EnrichApply,
   EnrichRequest,
   JobDetail,
+  TrashPage,
   UploadResult,
 } from './types'
 
@@ -36,7 +38,13 @@ export const booksApi = {
   update: (id: number, body: BookUpdate) => request<BookDetail>('PATCH', `/books/${id}`, { body }),
   setProgress: (id: number, body: { progress: number | null; cfi: string | null }, keepalive = false) =>
     request<Book>('PUT', `/books/${id}/progress`, { body, keepalive }),
-  remove: (id: number) => request<void>('DELETE', `/books/${id}`),
+  remove: (id: number, permanent = false) =>
+    request<void>('DELETE', `/books/${id}`, { params: permanent ? { permanent: true } : undefined }),
+  listTrash: (libraryId: number, page = 1, limit = 100, signal?: AbortSignal) =>
+    request<TrashPage>('GET', `/libraries/${libraryId}/trash`, { params: { page, limit }, signal }),
+  restore: (id: number) => request<Book>('POST', `/books/${id}/restore`),
+  emptyTrash: (libraryId: number) =>
+    request<EmptyTrashResponse>('POST', `/libraries/${libraryId}/trash/empty`),
   copy: (id: number, targetLibraryId: number, targetFolderId: number | null = null) =>
     request<Book>('POST', `/books/${id}/copy`, {
       body: { target_library_id: targetLibraryId, target_folder_id: targetFolderId },

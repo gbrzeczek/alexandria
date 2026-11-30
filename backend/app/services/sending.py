@@ -325,7 +325,7 @@ class SendHandler:
         with self.db.sessionmaker() as s:
             job = s.get(Job, ctx.job_id)
             book = s.get(Book, job.book_id) if job and job.book_id else None
-            if job is None or book is None:
+            if job is None or book is None or book.deleted_at is not None:
                 raise JobError("The book was deleted")
             if s.scalar(
                 select(SendLog.id).where(SendLog.job_id == job.id, SendLog.status == "sent")

@@ -216,6 +216,30 @@ def cancel_queued(session: Session, job: Job, reason: str) -> None:
     append_log(session, job.id, "queue", reason)
 
 
+def cancel_for_books(session: Session, worker: Worker | None, book_ids: Sequence[int]) -> None:
+    """Stop queued/running book-scoped jobs when books are moved to trash.
+
+    Asset-wide ``convert`` jobs are left alone here and handled by :func:`cancel_for_assets`
+    once no active book references the asset.
+    """
+    if not book_ids:
+        return
+    for job in session.scalars(
+        select(Job).where(
+            Job.book_id.in_(list(book_ids)),
+            Job.type != "convert",
+            Job.status.in_([s.value for s in ACTIVE_JOB_STATUSES]),
+        )
+    ):
+        job.cancel_requested = True
+        if job.status == JobStatus.queued:
+            job.status = JobStatus.cancelled
+            job.finished_at = utcnow()
+        append_log(session, job.id, "queue", "Cancelled: the book was deleted")
+        if worker is not None:
+            worker.request_cancel(job.id)
+
+
 def cancel_for_assets(session: Session, worker: Worker | None, asset_ids: Sequence[int]) -> None:
     """Stop queued/running jobs for assets that are about to be deleted.
 

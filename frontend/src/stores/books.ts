@@ -165,6 +165,7 @@ export const useBooksStore = defineStore('books', () => {
     if (req.action === 'delete') {
       removeLocal(res.affected)
       libraries.adjustCount(libId, -res.affected.length)
+      libraries.adjustTrashCount(libId, res.affected.length)
     } else if (req.action === 'move') {
       patchLocal(res.affected, { folder_id: req.folder_id ?? null })
     } else if (req.action === 'copy' && req.target_library_id) {
