@@ -106,7 +106,7 @@ and puts zero load on the sources between syncs.
 | Source | Catalogue | Size | Files |
 |---|---|---|---|
 | Wolne Lektury | `GET https://wolnelektury.pl/api/books/` (list: slug, title, author, kind, epoch, genre, thumbnail) and `/api/books/<slug>/` (detail: `epub`, `mobi`, `fb2`, `txt`, `pdf`, `cover`, `authors`, `translators`, licence) | ~7k entries | direct links in the detail |
-| Project Gutenberg | `https://www.gutenberg.org/cache/epub/feeds/pg_catalog.csv.gz` (daily, ~15 MB unpacked: id, type, title, language, authors with dates, subjects, bookshelves) | ~75k | `https://www.gutenberg.org/ebooks/<id>.epub3.images` (fallback `.epub.images`, then `.txt.utf-8`) |
+| Project Gutenberg | `https://www.gutenberg.org/cache/epub/feeds/pg_catalog.csv.gz` (daily, ~15 MB unpacked: id, type, title, language, authors with dates, subjects, bookshelves) | ~75k | `<base>/cache/epub/<id>/pg<id>-images-3.epub` (fallback `pg<id>-images.epub`, then `pg<id>.txt`); `<base>` is the mirror (§4.4) |
 | OPDS (generic) | Atom feeds: walk the acquisition feeds from the root URL, following `next` links (capped at 200 pages per sync) | varies | `rel="http://opds-spec.org/acquisition"` links (open-access only; `…/acquisition/buy`, `borrow` and `indirect` are skipped) |
 
 The Wolne Lektury list is one request; the detail call (file URLs, licence) is made at fetch time.
@@ -139,6 +139,22 @@ diacritic-folded title + author surname against the active library (reuse `metad
 ≥ 0.9 is a match). We also store `books.source_ref` (e.g. `gutenberg:1342`) on fetch, so the badge
 is exact for anything we fetched ourselves.
 
+### 4.4 Gutenberg mirror
+
+The Gutenberg source has an optional **mirror base URL** (`discover_sources.config_json` →
+`{"mirror_url": "https://…"}`; empty means `https://www.gutenberg.org`). It's set in Settings ›
+Discover with a link to Gutenberg's mirror list behind ⓘ.
+
+- The mirror is used for **book downloads**. It must serve the standard generated-files layout
+  (`cache/epub/<id>/…`). The catalogue CSV always comes from the main site: it's one conditional
+  request per sync interval, and not every mirror carries the feeds.
+- `PATCH` checks that it's an absolute `http(s)` URL with no query or fragment, and strips a
+  trailing `/`. Downloads apply the same public-host check as any other fetch.
+- The mirror gets its own `PoliteClient` spacing key (`gutenberg-mirror`).
+- If the mirror is unreachable or returns 404 for every format, the job logs it and tries the main
+  site once, so a stale or dead mirror never blocks a fetch. The job log and `result.downloaded_from`
+  say which host served the file.
+
 ## 5. Fetch → ingest
 
 `books.ingest` takes a stream from an upload. Factor its body into
@@ -164,7 +180,7 @@ New tables (Alembic migration):
 
 | Table | Key columns | Notes |
 |---|---|---|
-| `discover_sources` | `name` (PK: `wolnelektury`, `gutenberg`, `opds:<slug>`), `label`, `kind` (`wolnelektury` \| `gutenberg` \| `opds`), `enabled`, `config_json` (OPDS root URL), `synced_at`, `etag`, `entry_count`, `last_error` | One row per configured source; the two built-ins are seeded by the migration |
+| `discover_sources` | `name` (PK: `wolnelektury`, `gutenberg`, `opds:<slug>`), `label`, `kind` (`wolnelektury` \| `gutenberg` \| `opds`), `enabled`, `config_json` (OPDS: root URL; Gutenberg: `mirror_url`), `synced_at`, `etag`, `entry_count`, `last_error` | One row per configured source; the two built-ins are seeded by the migration |
 | `discover_entries` | `id`, `source` (FK, cascade), `source_id` (slug / PG id / OPDS id), `title`, `author`, `author_death_year`, `language`, `year`, `isbn`, `subjects`, `license`, `cover_url`, `formats_json` (`{epub: url, …}` where known up front), `detail_url`, `updated_at` | Unique `(source, source_id)`; metadata only |
 | `discover_fts` | FTS5 over folded `title`, `author`, `subjects` (`rowid` = `discover_entries.id`) | Same folding as `books_fts` |
 
@@ -179,14 +195,16 @@ Settings: `discover.sources` is the `discover_sources` table itself (no secrets 
 ## 7. API (`/api/v1`)
 
 - `GET /discover/sources` → sources with `kind`, `enabled`, `synced_at`, `entry_count`, `last_error`
-- `PATCH /discover/sources/{name}` (`enabled`); `POST /discover/sources` (`url`, optional `label`:
+- `PATCH /discover/sources/{name}` (`enabled`, `config`: Gutenberg takes `mirror_url`, where
+  `null`/`""` resets it to the main site; `422` for an invalid URL); `POST /discover/sources` (`url`, optional `label`:
   adds an OPDS catalogue and queues its `catalog_sync`; a root that isn't an OPDS feed fails that
   job with a clear message); `DELETE /discover/sources/{name}` (OPDS only; drops its entries)
 - `POST /discover/sources/{name}/sync` → `202` with a `catalog_sync` job; `409` while one runs
 - `GET /discover/search?q=&source=&language=&library_id=&limit=&offset=` → local results only,
   each with `in_library_book_id`. No network.
 - `POST /discover/fetch` (`library_id`, `folder_id?`, `entry_id`, `format?`) → `202` with a `fetch`
-  job; `409` while the same entry is already being fetched into that library
+  job; `409` while the same entry is already being fetched into that library. The frontend always
+  sends the active library; there is no per-Add library picker (use "Copy to library" afterwards).
 
 ## 8. Frontend
 
@@ -197,7 +215,8 @@ Settings: `discover.sources` is the `discover_sources` table itself (no secrets 
 - `components/DiscoverResult.vue`: row, format picker, Add → progress → "Open". Uses the existing
   tokens. Licence and EU notes go behind ⓘ tooltips (§3.9 "Helper text").
 - Settings › Discover: source toggles, "Refresh catalogue" with the last sync time and entry count,
-  "Add OPDS catalogue…".
+  the Gutenberg mirror field (placeholder `https://www.gutenberg.org`), "Add OPDS catalogue…".
+- Add goes into the **active library** (and the open folder, if the operator came from one).
 - Search input is debounced at ~120 ms, the same as the library search.
 
 ## 9. Configuration (env)
@@ -215,6 +234,8 @@ Settings: `discover.sources` is the `discover_sources` table itself (no secrets 
 - Fetch: the seed metadata gets the `provider:` source and doesn't overwrite `user` fields; dedupe
   across libraries; the "Already in this library" skip; the Gutenberg format fallback; refused
   private-network redirects; the size cap.
+- Mirror: downloads go to the configured host; a mirror 404/timeout falls back to the main site
+  once; the catalogue sync ignores the mirror; `PATCH` rejects bad URLs and normalizes the slash.
 - EU note: death-year parsing and the 70-year rule on a fixed clock.
 
 ## 11. Milestones
@@ -223,8 +244,8 @@ Settings: `discover.sources` is the `discover_sources` table itself (no secrets 
    tables, the two sources, local search, the fetch job, Discover view and settings.
 2. **6b — OPDS:** the generic OPDS source and "Add OPDS catalogue".
 
-## 12. Open questions
+## 12. Decisions
 
-1. Should Discover add into the active library only, or offer a library picker per Add?
-2. Gutenberg mirror: the main site is fine for single downloads. Should we let the operator set a
-   mirror base URL anyway?
+1. Add always goes into the **active library**; no per-Add picker.
+2. The Gutenberg source has a configurable **mirror** for downloads, falling back to the main site
+   (§4.4).
