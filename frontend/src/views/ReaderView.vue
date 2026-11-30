@@ -30,7 +30,8 @@ import {
   type ReaderPrefs,
   type TocEntry,
 } from '@/lib/reader'
-import { isTap, setThemeColor, swipeDirection, tapZone, type TurnDirection } from '@/lib/pwa'
+import { neutralizeScripts } from '@/lib/epubContent'
+import { setThemeColor, swipeDirection, tapZone, type TurnDirection } from '@/lib/pwa'
 import { readPref, writePref } from '@/lib/storage'
 import { useBooksStore } from '@/stores/books'
 
@@ -151,7 +152,9 @@ function render(target?: string) {
     flow: scrolled ? 'scrolled' : 'paginated',
     manager: scrolled ? 'continuous' : 'default',
     spread: 'none',
-    allowScriptedContent: false,
+    // WebKit drops events in documents that may not run scripts, which broke swipes and taps on
+    // iOS. Books' own scripts are stripped and blocked by a CSP instead (neutralizeScripts).
+    allowScriptedContent: true,
   })
   rendition.hooks.content.register((contents: { addStylesheet: (href: string) => Promise<boolean> }) =>
     contents.addStylesheet(fontsCss),
@@ -160,6 +163,7 @@ function render(target?: string) {
   rendition.on('keyup', onKey)
   rendition.on('touchstart', onTouchStart)
   rendition.on('touchend', onTouchEnd)
+  rendition.on('click', onPageClick)
   applyStyles()
   rendition.display(target).catch(() => rendition?.display())
 }
@@ -187,6 +191,7 @@ async function openBook(bookId: number) {
     book?.destroy()
     book = ePub(data)
     await book.ready
+    book.spine.hooks.content.register(neutralizeScripts)
     if (seq !== openSeq) return
     const nav = await book.loaded.navigation
     if (seq !== openSeq) return
@@ -235,7 +240,8 @@ function next() {
   rendition?.next()
 }
 
-// Touch: swipe across the page, or tap its outer margins, to turn it (paginated layout only).
+// Swipe across the page, or tap or click its outer margins, to turn it (paginated layout only).
+// Inside the book, events come from its iframe through epub.js; around it, from the reading row.
 let touchStart: { x: number; y: number; t: number } | null = null
 
 function onTouchStart(e: TouchEvent) {
@@ -248,18 +254,28 @@ function onTouchEnd(e: TouchEvent, contents?: { window?: Window }) {
   touchStart = null
   const t = e.changedTouches[0]
   if (!start || !t || prefs.value.flow !== 'paginated') return
-  const move = { dx: t.clientX - start.x, dy: t.clientY - start.y, dt: e.timeStamp - start.t }
-  const win = contents?.window
-  if (win?.getSelection()?.toString()) return // selecting text
-  let direction: TurnDirection | null = swipeDirection(move)
-  if (!direction && isTap(move) && !(e.target as Element | null)?.closest?.('a')) {
-    // Touch coordinates are relative to the book's iframe, which may be wider than the page.
-    const frame = (win?.frameElement as HTMLElement | null)?.getBoundingClientRect()
-    const page = viewer.value?.getBoundingClientRect()
-    if (frame && page) direction = tapZone(frame.left + t.clientX, page.left, page.width)
-  }
-  if (!direction) return
-  if (e.cancelable) e.preventDefault() // no synthetic click on what was under the finger
+  if (contents?.window?.getSelection()?.toString()) return // selecting text
+  // Taps arrive as clicks (onPageClick), so a tap turns the page once whatever the pointer.
+  const direction = swipeDirection({ dx: t.clientX - start.x, dy: t.clientY - start.y, dt: e.timeStamp - start.t })
+  if (direction) turn(direction)
+}
+
+/** A click or tap in the outer quarter of the page, or beside it, turns it. */
+function onPageClick(e: MouseEvent, contents?: { window?: Window }) {
+  if (prefs.value.flow !== 'paginated' || e.button !== 0 || e.defaultPrevented) return
+  if ((e.target as Element | null)?.closest?.('a, button')) return
+  const win = contents?.window ?? window
+  if (win.getSelection()?.toString()) return // finishing a text selection
+  // Coordinates inside the book are relative to its iframe, which is wider than the page.
+  const frame = contents ? (win.frameElement as HTMLElement | null)?.getBoundingClientRect() : null
+  if (contents && !frame) return
+  const page = viewer.value?.getBoundingClientRect()
+  if (!page) return
+  const direction = tapZone((frame?.left ?? 0) + e.clientX, page.left, page.width)
+  if (direction) turn(direction)
+}
+
+function turn(direction: TurnDirection) {
   if (direction === 'next') next()
   else prev()
 }
@@ -411,7 +427,12 @@ function back() {
 
     <div class="flex min-h-0 flex-1" :class="{ 'with-pdf': showPdf }">
       <section class="epub-pane relative flex min-h-0 min-w-0 flex-1 flex-col" aria-label="EPUB">
-        <div class="flex min-h-0 flex-1 items-stretch justify-center gap-2 px-3 pb-2 pt-8 max-sm:px-4 max-sm:pt-4">
+        <div
+          class="flex min-h-0 flex-1 items-stretch justify-center gap-2 px-3 pb-2 pt-8 max-sm:px-4 max-sm:pt-4"
+          @click="onPageClick($event)"
+          @touchstart.passive="onTouchStart"
+          @touchend.passive="onTouchEnd($event)"
+        >
           <button
             v-if="prefs.flow === 'paginated'"
             type="button"
