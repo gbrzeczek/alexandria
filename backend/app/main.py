@@ -2,6 +2,7 @@
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from datetime import timedelta
 from pathlib import Path
 
 from fastapi import FastAPI, Request
@@ -14,13 +15,15 @@ from app.core.crypto import SecretBox, load_or_create_key
 from app.core.db import Database
 from app.core.migrate import upgrade_to_head
 from app.services import auth as auth_service
-from app.services import enrichment, sending
+from app.services import discover, enrichment, sending
 from app.services.conversion import JOB_TYPE, ConvertHandler
 from app.services.converter.llm import default_factory
+from app.services.discover.catalog import CATALOG_SYNC, CatalogSyncHandler, Scheduler
+from app.services.discover.fetch import FETCH, FetchHandler
 from app.services.errors import ServiceError
 from app.services.metadata.http import PoliteClient
 from app.services.storage import Storage
-from app.services.worker import Worker
+from app.services.worker import Lanes, Worker
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -31,9 +34,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         upgrade_to_head(settings.sqlalchemy_url)
         app.state.storage.ensure_dirs()
         app.state.worker.start()  # recovers jobs a previous process left running
+        app.state.fetch_worker.start()
+        if settings.fetch_concurrency > 0:
+            app.state.discover_scheduler.start()
         try:
             yield
         finally:
+            app.state.discover_scheduler.stop()
+            app.state.fetch_worker.stop()
             app.state.worker.stop()
             app.state.metadata_http.close()
             app.state.db.engine.dispose()
@@ -76,6 +84,25 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     worker.register(sending.SEND, app.state.send_handler)
     # Conversions embed the book's current metadata and cover into the new EPUB.
     app.state.convert_handler.embed_metadata = enrich.embed_into
+
+    # Discover's lane: downloads and catalogue syncs never wait behind a conversion.
+    app.state.fetch_worker = fetch_worker = Worker(
+        db,
+        settings.tmp_dir,
+        concurrency=settings.fetch_concurrency,
+        poll_seconds=settings.worker_poll_seconds,
+        max_attempts=settings.job_max_attempts,
+        name="fetch",
+    )
+    app.state.catalog_handler = CatalogSyncHandler(db, settings, app.state.metadata_http)
+    fetch_worker.register(CATALOG_SYNC, app.state.catalog_handler)
+    app.state.fetch_handler = FetchHandler(db, storage, settings, app.state.metadata_http, worker)
+    fetch_worker.register(FETCH, app.state.fetch_handler)
+    assert set(discover.JOB_TYPES) == set(fetch_worker.handlers)
+    app.state.lanes = Lanes(worker, fetch_worker)
+    app.state.discover_scheduler = Scheduler(
+        db, fetch_worker, timedelta(days=settings.discover_sync_interval_days)
+    )
 
     @app.exception_handler(ServiceError)
     async def _service_error(_request: Request, exc: ServiceError) -> JSONResponse:

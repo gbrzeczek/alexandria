@@ -30,11 +30,17 @@ from app.schemas import (
     SortField,
     UploadResult,
 )
-from app.services import conversion, enrichment, search, sending
+from app.services import conversion, discover, enrichment, search, sending
 from app.services import folders as folder_service
 from app.services import jobs as job_service
 from app.services.errors import Conflict, Invalid, NotFound, NotImplementedYet
-from app.services.metadata.fields import dump_sources, mark_user, read_sources
+from app.services.metadata.fields import (
+    Metadata,
+    apply_auto,
+    dump_sources,
+    mark_user,
+    read_sources,
+)
 from app.services.metadata.filename import parse_filename
 from app.services.storage import StagedFile, Storage, TooLarge
 from app.services.worker import Worker
@@ -134,6 +140,7 @@ def detail(session: Session, book_id: int) -> BookDetail:
             LibraryRef(book_id=bid, library_id=lid, library_name=name, library_slug=slug)
             for bid, lid, name, slug in siblings
         ],
+        source=discover.book_source(session, book.source_ref),
     )
 
 
@@ -248,26 +255,56 @@ def ingest(
     is queued in the same transaction.
     """
     filename = filename.replace("\\", "/").rsplit("/", 1)[-1] or "untitled"
-    fmt = _format_of(filename)
-    if fmt is None:
+    if _format_of(filename) is None:
         return UploadResult(filename=filename, status="rejected", reason="Unsupported format")
     try:
         staged = storage.stage(stream, max_bytes)
     except TooLarge:
         return UploadResult(filename=filename, status="rejected", reason="File is too large")
+    return ingest_staged(session, storage, library_id, filename, staged, folder_id, worker, enrich)
+
+
+@dataclass
+class Seed:
+    """Metadata a catalogue already knows about a fetched file (Discover, SPEC §3.10)."""
+
+    meta: Metadata
+    source: str  # e.g. ``provider:gutenberg``
+    source_ref: str | None = None  # e.g. ``gutenberg:1342``
+
+
+def ingest_staged(
+    session: Session,
+    storage: Storage,
+    library_id: int,
+    filename: str,
+    staged: StagedFile,
+    folder_id: int | None,
+    worker: Worker | None = None,
+    enrich: EnrichRequest | None = None,
+    seed: Seed | None = None,
+) -> UploadResult:
+    """Turn a staged file into a ``books`` row: the shared path of uploads and Discover fetches.
+
+    The staged file is committed into storage or discarded; the caller must not reuse it.
+    """
+    fmt = _format_of(filename)
+    if fmt is None:
+        storage.discard(staged)
+        return UploadResult(filename=filename, status="rejected", reason="Unsupported format")
     if staged.size == 0:
         storage.discard(staged)
         return UploadResult(filename=filename, status="rejected", reason="File is empty")
 
     try:
         return _ingest_staged(
-            session, storage, library_id, filename, fmt, staged, folder_id, worker, enrich
+            session, storage, library_id, filename, fmt, staged, folder_id, worker, enrich, seed
         )
     except IntegrityError:
         # A concurrent upload of the same file won the race; retry against its rows.
         session.rollback()
         return _ingest_staged(
-            session, storage, library_id, filename, fmt, staged, folder_id, worker, enrich
+            session, storage, library_id, filename, fmt, staged, folder_id, worker, enrich, seed
         )
 
 
@@ -281,6 +318,7 @@ def _ingest_staged(
     folder_id: int | None,
     worker: Worker | None,
     enrich: EnrichRequest | None = None,
+    seed: Seed | None = None,
 ) -> UploadResult:
     new_asset = False
     asset = session.scalar(select(BookAsset).where(BookAsset.original_sha256 == staged.sha256))
@@ -327,7 +365,11 @@ def _ingest_staged(
         published_year=guess.year,
         metadata_sources=dump_sources(sources),
         conversion_status=conversion.asset_status(session, asset),
+        source_ref=seed.source_ref if seed else None,
     )
+    if seed is not None:
+        # Catalogue metadata outranks a guess from the file name, never an operator's edit.
+        apply_auto(book, seed.meta, seed.source)
     session.add(book)
     session.flush()
     if new_asset and worker is not None:

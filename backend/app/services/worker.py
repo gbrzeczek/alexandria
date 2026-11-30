@@ -110,8 +110,12 @@ class Worker:
         concurrency: int = 1,
         poll_seconds: float = 1.0,
         max_attempts: int = 3,
+        name: str = "worker",
     ) -> None:
         self.db = db
+        # Several workers can share the queue as lanes: each claims, recovers and runs only the
+        # job types registered on it (e.g. downloads never wait behind a long conversion).
+        self.name = name
         self.tmp_dir = tmp_dir
         self.concurrency = max(0, concurrency)
         self.poll_seconds = poll_seconds
@@ -133,7 +137,7 @@ class Worker:
         self.recover()
         self._stop.clear()
         for i in range(self.concurrency):
-            t = threading.Thread(target=self._loop, name=f"alexandria-worker-{i}", daemon=True)
+            t = threading.Thread(target=self._loop, name=f"alexandria-{self.name}-{i}", daemon=True)
             t.start()
             self._threads.append(t)
 
@@ -167,9 +171,15 @@ class Worker:
     # --- recovery ---------------------------------------------------------------------------
 
     def recover(self) -> None:
-        """Requeue jobs a previous process left ``running`` (or fail them after max attempts)."""
+        """Requeue this lane's jobs a previous process left ``running`` (or fail them)."""
         with self.db.sessionmaker() as s:
-            stale = list(s.scalars(select(Job).where(Job.status == JobStatus.running)))
+            stale = list(
+                s.scalars(
+                    select(Job).where(
+                        Job.status == JobStatus.running, Job.type.in_(list(self.handlers))
+                    )
+                )
+            )
             for job in stale:
                 if job.cancel_requested:
                     self._finish(s, job, JobStatus.cancelled, None)
@@ -314,3 +324,16 @@ class Worker:
     def finalize_now(self, s: Session, job: Job) -> None:
         """Run a handler's finalize for a job that ended outside the worker (e.g. cancelled)."""
         self._call_finalize(s, job)
+
+
+class Lanes:
+    """The app's workers; picks the one that runs a job type (for retry, cancel, wake)."""
+
+    def __init__(self, *workers: Worker) -> None:
+        self.workers = workers
+
+    def for_type(self, job_type: str) -> Worker:
+        for w in self.workers:
+            if job_type in w.handlers:
+                return w
+        return self.workers[0]

@@ -125,6 +125,8 @@ class Book(Base):
     reading_progress: Mapped[float | None] = mapped_column(Float)
     reading_cfi: Mapped[str | None] = mapped_column(String(512))
     conversion_status: Mapped[str] = mapped_column(String(32), default="pending")
+    # Where the file came from when Discover fetched it (``gutenberg:1342``); null for uploads.
+    source_ref: Mapped[str | None] = mapped_column(String(200), index=True)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, index=True)
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, onupdate=utcnow)
 
@@ -200,3 +202,48 @@ class MetadataCache(Base):
     body: Mapped[str] = mapped_column(Text)
     fetched_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
     expires_at: Mapped[datetime] = mapped_column(UTCDateTime, index=True)
+
+
+class DiscoverSource(Base):
+    """An open catalogue Discover searches (SPEC §3.10). Built-ins are seeded by the migration."""
+
+    __tablename__ = "discover_sources"
+
+    name: Mapped[str] = mapped_column(String(64), primary_key=True)
+    label: Mapped[str] = mapped_column(String(200))
+    kind: Mapped[str] = mapped_column(String(32))
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    # Per-source options, e.g. ``{"mirror_url": "https://…"}`` for Gutenberg.
+    config_json: Mapped[str] = mapped_column(Text, default="{}")
+    synced_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    # Validator of the last catalogue download (ETag or Last-Modified), to skip unchanged ones.
+    etag: Mapped[str | None] = mapped_column(String(200))
+    entry_count: Mapped[int] = mapped_column(Integer, default=0)
+    last_error: Mapped[str | None] = mapped_column(Text)
+
+
+class DiscoverEntry(Base):
+    """One book in a source's catalogue (metadata only; files are fetched on demand)."""
+
+    __tablename__ = "discover_entries"
+    __table_args__ = (UniqueConstraint("source", "source_id", name="uq_discover_source_id"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    source: Mapped[str] = mapped_column(
+        ForeignKey("discover_sources.name", ondelete="CASCADE"), index=True
+    )
+    source_id: Mapped[str] = mapped_column(String(200))
+    title: Mapped[str] = mapped_column(String(1024))
+    author: Mapped[str | None] = mapped_column(String(1024))
+    author_death_year: Mapped[int | None] = mapped_column(Integer)
+    language: Mapped[str | None] = mapped_column(String(16), index=True)
+    year: Mapped[int | None] = mapped_column(Integer)
+    isbn: Mapped[str | None] = mapped_column(String(32))
+    subjects: Mapped[str | None] = mapped_column(Text)
+    license: Mapped[str | None] = mapped_column(String(200))
+    cover_url: Mapped[str | None] = mapped_column(String(1024))
+    cover_color: Mapped[str | None] = mapped_column(String(7))
+    # ``{"epub": url, …}`` when the catalogue lists files up front; else resolved at fetch time.
+    formats_json: Mapped[str] = mapped_column(Text, default="{}")
+    detail_url: Mapped[str | None] = mapped_column(String(1024))
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)

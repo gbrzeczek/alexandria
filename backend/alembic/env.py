@@ -13,8 +13,9 @@ target_metadata = Base.metadata
 
 
 def _include_object(obj, name, type_, reflected, compare_to):  # type: ignore[no-untyped-def]
-    # books_fts* is an FTS5 virtual table managed by hand in 0001; never autogenerate it.
-    return not (type_ == "table" and name and name.startswith("books_fts"))
+    # books_fts* (0001) and discover_fts* (0006) are FTS5 virtual tables managed by hand; never
+    # autogenerate them.
+    return not (type_ == "table" and name and name.startswith(("books_fts", "discover_fts")))
 
 
 def _url() -> str:

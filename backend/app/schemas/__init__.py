@@ -133,6 +133,12 @@ class LibraryRef(BaseModel):
     book_id: int
 
 
+class BookSource(BaseModel):
+    ref: str  # e.g. ``gutenberg:1342``
+    label: str
+    url: str | None = None
+
+
 class BookDetail(BookOut):
     description: str | None
     publisher: str | None = None
@@ -143,6 +149,8 @@ class BookDetail(BookOut):
     asset: AssetOut
     folder_path: list[FolderOut] = []
     also_in: list[LibraryRef] = []
+    # Where Discover fetched the file from (SPEC §3.10); null for uploads.
+    source: BookSource | None = None
 
 
 class BookPage(BaseModel):
@@ -582,3 +590,60 @@ class AuthSettingsUpdate(BaseModel):
 class HealthOut(BaseModel):
     status: Literal["ok", "degraded"]
     checks: dict[str, str]
+
+
+# --- Discover (SPEC §3.10) ------------------------------------------------------------------
+
+
+class DiscoverSourceOut(BaseModel):
+    name: str
+    label: str
+    kind: str
+    enabled: bool
+    synced_at: datetime | None
+    entry_count: int
+    last_error: str | None
+    # Gutenberg only: the download mirror (null = www.gutenberg.org).
+    mirror_url: str | None = None
+    syncing: bool = False
+
+
+class DiscoverSourcePatch(BaseModel):
+    enabled: bool | None = None
+    # Gutenberg only; null or "" goes back to the main site.
+    mirror_url: str | None = Field(default=None, max_length=500)
+
+
+class DiscoverResult(BaseModel):
+    id: int
+    source: str
+    source_label: str
+    source_id: str
+    title: str
+    author: str | None
+    author_death_year: int | None
+    language: str | None
+    year: int | None
+    subjects: str | None
+    license: str | None
+    cover_url: str | None
+    cover_color: str | None
+    formats: list[str]
+    url: str | None
+    # Public domain by US rules only: may still be protected in the EU (life + 70 years).
+    eu_note: bool = False
+    in_library_book_id: int | None = None
+
+
+class DiscoverPage(BaseModel):
+    items: list[DiscoverResult]
+    total: int
+    # Enabled sources whose catalogue has not been downloaded yet (results may be missing).
+    pending_sources: list[str] = []
+
+
+class DiscoverFetchRequest(BaseModel):
+    library_id: int
+    entry_id: int
+    folder_id: int | None = None
+    format: str | None = Field(default=None, max_length=16)

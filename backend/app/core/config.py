@@ -36,6 +36,11 @@ class Settings(BaseSettings):
     agentic_run_timeout_seconds: int = 300
     agentic_default_time_limit_minutes: int = 20
 
+    # Discover (SPEC §3.10): downloads and catalogue syncs run in their own worker lane.
+    # 0 disables its threads (tests drain it manually) and the periodic catalogue refresh.
+    fetch_concurrency: int = 1
+    discover_sync_interval_days: int = 7
+
     # Metadata enrichment (SPEC §3.4). ENRICH_ON_UPLOAD queues an ``enrich`` job per new book.
     enrich_on_upload: bool = True
     metadata_timeout_seconds: float = 8.0

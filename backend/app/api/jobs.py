@@ -2,7 +2,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Query
 
-from app.api.deps import SessionDep, WorkerDep
+from app.api.deps import LanesDep, SessionDep
 from app.schemas import JobDetail, JobPage, JobStatus
 from app.services import jobs as service
 
@@ -26,12 +26,12 @@ def get_job(job_id: int, session: SessionDep) -> JobDetail:
 
 
 @router.post("/jobs/{job_id}/retry", response_model=JobDetail)
-def retry_job(job_id: int, session: SessionDep, worker: WorkerDep) -> JobDetail:
-    service.retry(session, worker, job_id)
+def retry_job(job_id: int, session: SessionDep, lanes: LanesDep) -> JobDetail:
+    service.retry(session, lanes.for_type(service.get(session, job_id).type), job_id)
     return service.detail(session, job_id)
 
 
 @router.post("/jobs/{job_id}/cancel", response_model=JobDetail)
-def cancel_job(job_id: int, session: SessionDep, worker: WorkerDep) -> JobDetail:
-    service.cancel(session, worker, job_id)
+def cancel_job(job_id: int, session: SessionDep, lanes: LanesDep) -> JobDetail:
+    service.cancel(session, lanes.for_type(service.get(session, job_id).type), job_id)
     return service.detail(session, job_id)

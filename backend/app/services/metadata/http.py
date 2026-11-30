@@ -14,6 +14,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import timedelta
+from pathlib import Path
 from urllib.parse import urlsplit
 
 import httpx
@@ -45,6 +46,14 @@ class Response:
         import json
 
         return json.loads(self.text)
+
+
+@dataclass
+class Download:
+    status_code: int
+    url: str  # after redirects
+    size: int
+    headers: dict[str, str]
 
 
 def _key(provider: str, url: str) -> str:
@@ -197,6 +206,71 @@ class PoliteClient:
             raise FetchError("The image server timed out") from exc
         except httpx.HTTPError as exc:
             raise FetchError("Could not download the image") from exc
+
+    def download(
+        self,
+        provider: str,
+        url: str,
+        dest: Path,
+        *,
+        max_bytes: int,
+        interval: float = 1.0,
+        headers: dict[str, str] | None = None,
+        check: Callable[[], None] | None = None,
+    ) -> Download:
+        """Stream ``url`` into ``dest`` (not cached), spaced like :meth:`get`.
+
+        Redirects are followed by hand so every hop passes the host check. ``304`` (for a
+        conditional request) and ``404`` come back as a status; timeouts, 429, 401/403 and 5xx
+        raise :class:`ProviderUnavailable`; anything else unusable raises :class:`FetchError`.
+        ``check`` runs between chunks (job cancellation).
+        """
+        lock = self._wait_turn(provider, interval)
+        try:
+            for _ in range(5):
+                if self.check_host is not None:
+                    self.check_host(url)
+                elif not url.startswith(("http://", "https://")):
+                    raise FetchError("Only http:// and https:// links work")
+                self.requests.append(url)
+                try:
+                    with self._client.stream(
+                        "GET", url, headers=headers or {}, follow_redirects=False
+                    ) as r:
+                        if r.is_redirect and r.headers.get("location"):
+                            url = str(r.url.join(r.headers["location"]))
+                            continue
+                        if r.status_code in (304, 404, 410):
+                            return Download(r.status_code, url, 0, dict(r.headers))
+                        if r.status_code == 429:
+                            raise ProviderUnavailable("rate limited (HTTP 429)")
+                        if r.status_code >= 500 or r.status_code in (401, 403):
+                            raise ProviderUnavailable(f"HTTP {r.status_code}")
+                        if r.status_code != 200:
+                            raise FetchError(f"The server answered HTTP {r.status_code}")
+                        size = 0
+                        with dest.open("wb") as out:
+                            for chunk in r.iter_bytes():
+                                size += len(chunk)
+                                if size > max_bytes:
+                                    raise FetchError(
+                                        f"The file is larger than {max_bytes // (1024 * 1024)} MB"
+                                    )
+                                out.write(chunk)
+                                if check is not None:
+                                    check()
+                        return Download(200, url, size, dict(r.headers))
+                except httpx.TimeoutException as exc:
+                    raise ProviderUnavailable("timed out") from exc
+                except httpx.HTTPError as exc:
+                    raise ProviderUnavailable(f"unreachable ({type(exc).__name__})") from exc
+            raise FetchError("Too many redirects")
+        except BaseException:
+            dest.unlink(missing_ok=True)
+            raise
+        finally:
+            self._last[provider] = self.clock()
+            lock.release()
 
 
 def purge_expired(db: Database) -> int:

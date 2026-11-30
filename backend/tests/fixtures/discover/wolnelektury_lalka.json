@@ -1,0 +1,93 @@
+{
+ "title": "Lalka",
+ "url": "https://wolnelektury.pl/katalog/lektura/lalka/",
+ "language": "pol",
+ "epochs": [
+  {
+   "url": "https://wolnelektury.pl/katalog/epoka/pozytywizm/",
+   "href": "https://wolnelektury.pl/api/epochs/pozytywizm/",
+   "name": "Pozytywizm",
+   "slug": "pozytywizm"
+  }
+ ],
+ "genres": [
+  {
+   "url": "https://wolnelektury.pl/katalog/gatunek/powiesc/",
+   "href": "https://wolnelektury.pl/api/genres/powiesc/",
+   "name": "Powieść",
+   "slug": "powiesc"
+  }
+ ],
+ "kinds": [
+  {
+   "url": "https://wolnelektury.pl/katalog/rodzaj/epika/",
+   "href": "https://wolnelektury.pl/api/kinds/epika/",
+   "name": "Epika",
+   "slug": "epika"
+  }
+ ],
+ "authors": [
+  {
+   "url": "https://wolnelektury.pl/katalog/autor/boleslaw-prus/",
+   "href": "https://wolnelektury.pl/api/authors/boleslaw-prus/",
+   "name": "Bolesław Prus",
+   "slug": "boleslaw-prus"
+  }
+ ],
+ "translators": [],
+ "children": [
+  {
+   "kind": "Epika",
+   "full_sort_key": "prus bolesl~0aw$lalka tom drugi$1713",
+   "title": "Lalka, tom drugi",
+   "url": "https://wolnelektury.pl/katalog/lektura/lalka-tom-drugi/",
+   "cover_color": "#961060",
+   "author": "Bolesław Prus",
+   "cover": "https://wolnelektury.pl/media/book/cover/lalka-tom-drugi.jpg",
+   "epoch": "Pozytywizm",
+   "href": "https://wolnelektury.pl/api/books/lalka-tom-drugi/",
+   "has_audio": true,
+   "genre": "Powieść",
+   "simple_thumb": "https://wolnelektury.pl/media/cache/78/ff/78ff203bdce4a84aaf1b201475292f0b.jpg",
+   "slug": "lalka-tom-drugi",
+   "cover_thumb": "https://wolnelektury.pl/media/cache/78/ff/78ff203bdce4a84aaf1b201475292f0b.jpg",
+   "liked": null
+  },
+  {
+   "kind": "Epika",
+   "full_sort_key": "prus bolesl~0aw$lalka tom pierwszy$1491",
+   "title": "Lalka, tom pierwszy",
+   "url": "https://wolnelektury.pl/katalog/lektura/lalka-tom-pierwszy/",
+   "cover_color": "#961060",
+   "author": "Bolesław Prus",
+   "cover": "https://wolnelektury.pl/media/book/cover/lalka-tom-pierwszy.jpg",
+   "epoch": "Pozytywizm",
+   "href": "https://wolnelektury.pl/api/books/lalka-tom-pierwszy/",
+   "has_audio": true,
+   "genre": "Powieść",
+   "simple_thumb": "https://wolnelektury.pl/media/cache/42/52/42522b6d98e601580f0c6031bead7279.jpg",
+   "slug": "lalka-tom-pierwszy",
+   "cover_thumb": "https://wolnelektury.pl/media/cache/42/52/42522b6d98e601580f0c6031bead7279.jpg",
+   "liked": null
+  }
+ ],
+ "parent": null,
+ "preview": false,
+ "epub": "https://wolnelektury.pl/media/book/epub/lalka.epub",
+ "mobi": "https://wolnelektury.pl/media/book/mobi/lalka.mobi",
+ "pdf": "https://wolnelektury.pl/media/book/pdf/lalka.pdf",
+ "html": "",
+ "txt": "",
+ "fb2": "",
+ "xml": "https://wolnelektury.pl/media/book/xml/lalka.xml",
+ "media": [],
+ "audio_length": "",
+ "cover_color": "#961060",
+ "simple_cover": "https://wolnelektury.pl/media/book/cover/lalka.jpg",
+ "cover_thumb": "https://wolnelektury.pl/media/cache/0e/25/0e2585df6e5b141676dc6cc7037ee407.jpg",
+ "cover": "https://wolnelektury.pl/media/book/cover/lalka.jpg",
+ "simple_thumb": "https://wolnelektury.pl/media/cache/0e/25/0e2585df6e5b141676dc6cc7037ee407.jpg",
+ "isbn_pdf": "ISBN 978-83-288-0737-2",
+ "isbn_epub": "ISBN 978-83-288-3733-1",
+ "isbn_mobi": "ISBN 978-83-288-4819-1"
+}

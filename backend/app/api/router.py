@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Depends, Response, status
 from sqlalchemy import text
 
-from app.api import auth, books, folders, jobs, kindle, libraries, settings
+from app.api import auth, books, discover, folders, jobs, kindle, libraries, settings
 from app.api.deps import SessionDep, SettingsDep, WorkerDep
 from app.schemas import HealthOut
 
@@ -40,4 +40,5 @@ protected_router.include_router(books.router)
 protected_router.include_router(kindle.router)
 protected_router.include_router(jobs.router)
 protected_router.include_router(settings.router)
+protected_router.include_router(discover.router)
 api_router.include_router(protected_router)

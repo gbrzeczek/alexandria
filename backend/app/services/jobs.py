@@ -87,6 +87,7 @@ def _serialize(session: Session, jobs: Sequence[Job]) -> list[JobOut]:
     )
     out: list[JobOut] = []
     for j in jobs:
+        payload = json.loads(j.payload_json or "{}")
         siblings = books_by_asset.get(j.asset_id or -1, [])
         book = named.get(j.book_id or -1) or (siblings[0] if siblings else None)
         asset = assets.get(j.asset_id or -1)
@@ -98,13 +99,16 @@ def _serialize(session: Session, jobs: Sequence[Job]) -> list[JobOut]:
                 progress=j.progress,
                 progress_message=j.progress_message,
                 error_message=j.error_message,
-                payload=json.loads(j.payload_json or "{}"),
+                payload=payload,
                 asset_id=j.asset_id,
                 book_id=book.id if book else j.book_id,
                 book_ids=[b.id for b in siblings],
-                title=book.title if book else (asset.original_filename if asset else None),
-                author=book.author if book else None,
-                format=asset.original_format if asset else None,
+                # Jobs without a book yet (a Discover download) name what they work on.
+                title=book.title
+                if book
+                else (asset.original_filename if asset else _text(payload.get("title"))),
+                author=book.author if book else _text(payload.get("author")),
+                format=asset.original_format if asset else _text(payload.get("format")),
                 attempts=j.attempts,
                 cancel_requested=j.cancel_requested,
                 created_at=j.created_at,
@@ -113,6 +117,10 @@ def _serialize(session: Session, jobs: Sequence[Job]) -> list[JobOut]:
             )
         )
     return out
+
+
+def _text(value: object) -> str | None:
+    return value if isinstance(value, str) else None
 
 
 def list_jobs(

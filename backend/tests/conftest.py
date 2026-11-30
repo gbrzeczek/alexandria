@@ -23,6 +23,7 @@ def settings(tmp_path: Path) -> Settings:
         static_dir=None,
         max_upload_bytes=1024 * 1024,
         worker_concurrency=0,
+        fetch_concurrency=0,
         calibre_bin="ebook-convert-not-installed",
         # Upload does not queue enrich jobs in tests unless a test turns this on.
         enrich_on_upload=False,
@@ -39,6 +40,8 @@ def use_transport(app: FastAPI, transport: httpx.BaseTransport) -> PoliteClient:
     client = PoliteClient(app.state.db, transport=transport, sleep=lambda _s: None, check_host=None)
     app.state.metadata_http = client
     app.state.enrich_handler.http = client
+    app.state.catalog_handler.http = client
+    app.state.fetch_handler.http = client
     return client
 
 
