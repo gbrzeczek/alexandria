@@ -1,6 +1,9 @@
 # Design: Discover — finding and fetching public-domain books
 
-Status: **6a implemented** (Wolne Lektury, Gutenberg, mirror); 6b (OPDS) not started. The
+Status: **6a and 6b implemented** (Wolne Lektury, Gutenberg, mirror; OPDS catalogues). For 6b the
+only default that held up was Ebooks libres et gratuits (seeded, off): Standard Ebooks' OPDS is for
+paying patrons, Feedbooks' public-domain catalogue is gone, and unglue.it is too large to mirror at
+10 entries per page. Large catalogues are indexed up to 200 pages and marked partial. The
 settled behaviour is in `SPEC.md` §3.10, which wins where the two differ. Changes made while
 building 6a: Wolne Lektury is indexed from `/api/parent_books/` (top-level works only; its list has
 no licence or language field), search ranks whole-word matches first, a repeat Add of a book
