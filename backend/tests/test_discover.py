@@ -141,7 +141,8 @@ def test_wolne_lektury_sync_and_folded_search(
     assert item["eu_note"] is False
     assert search(client, "Żeromski")["total"] == 2  # Przedwiośnie and Ludzie bezdomni
     assert search(client, "pan tadeusz")["items"][0]["author"] == "Adam Mickiewicz"
-    assert search(client, "   ")["total"] == 0
+    assert search(client, "   ")["total"] == 7
+    assert search(client, "???")["total"] == 0
     assert "gutenberg" in page["pending_sources"]
 
     # An unchanged catalogue (same bytes) is recognised and not rewritten.
@@ -541,3 +542,96 @@ def test_ranking_prefers_whole_words_and_authors(app: FastAPI, client: TestClien
         s.commit()
     assert [i["source_id"] for i in search(client, "pan tadeusz")["items"]] == ["a", "b"]
     assert search(client, "sienkiewicz")["items"][0]["source_id"] == "d"
+
+
+def test_browse_default_sorting_and_interleaving(app: FastAPI, client: TestClient) -> None:
+    from app.services.discover.base import Entry
+
+    catalog.store(
+        app.state.db,
+        "gutenberg",
+        [
+            Entry(
+                "70000",
+                "A Late Pamphlet",
+                "Someone",
+                language="en",
+                cover_url="https://x/7.jpg",
+                subjects="Misc",
+            ),
+            Entry(
+                "11",
+                "Alice's Adventures in Wonderland",
+                "Lewis Carroll",
+                language="en",
+                cover_url="https://x/11.jpg",
+                subjects="Fiction",
+            ),
+            Entry(
+                "84",
+                "Frankenstein",
+                "Mary Shelley",
+                language="en",
+                cover_url="https://x/84.jpg",
+                subjects="Fiction",
+            ),
+            Entry(
+                "1",
+                "Anonymous Charter",
+                None,
+                language="en",
+                cover_url="https://x/1.jpg",
+                subjects="History",
+            ),
+        ],
+    )
+    catalog.store(
+        app.state.db,
+        "wolnelektury",
+        [
+            Entry(
+                "lalka",
+                "Lalka",
+                "Bolesław Prus",
+                language="pl",
+                cover_url="https://x/l.jpg",
+                subjects="Powieść",
+            ),
+            Entry(
+                "antek",
+                "Antek",
+                "Bolesław Prus",
+                language="pl",
+                cover_url="https://x/a.jpg",
+                subjects="Nowela",
+            ),
+            Entry("stub", "A Bare Stub", None, language="pl"),
+        ],
+    )
+    with app.state.db.sessionmaker() as s:
+        for name in ("gutenberg", "wolnelektury"):
+            source = s.get(DiscoverSource, name)
+            assert source is not None
+            source.synced_at = utcnow()
+        s.commit()
+
+    page = search(client, "")
+    assert page["total"] == 7
+    # Interleaved round-robin across enabled sources; authored + covered + described entries first,
+    # with classic low Gutenberg IDs ahead of high ones and anonymous stubs at the end.
+    assert [(i["source"], i["source_id"]) for i in page["items"]] == [
+        ("gutenberg", "11"),
+        ("wolnelektury", "antek"),
+        ("gutenberg", "84"),
+        ("wolnelektury", "lalka"),
+        ("gutenberg", "70000"),
+        ("wolnelektury", "stub"),
+        ("gutenberg", "1"),
+    ]
+
+    # Language filter and pagination work in browse mode.
+    pl = search(client, "", language="pl", limit=2, offset=0)
+    assert pl["total"] == 3
+    assert [i["source_id"] for i in pl["items"]] == ["antek", "lalka"]
+    pl_next = search(client, "", language="pl", limit=2, offset=2)
+    assert [i["source_id"] for i in pl_next["items"]] == ["stub"]

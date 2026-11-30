@@ -61,12 +61,6 @@ async function loadSources() {
 let controller: AbortController | null = null
 async function search(more = false) {
   controller?.abort()
-  if (!query.value) {
-    items.value = []
-    total.value = 0
-    searched.value = false
-    return
-  }
   const ctl = (controller = new AbortController())
   loading.value = true
   try {
@@ -274,15 +268,17 @@ function licenseTip(r: DiscoverResult): string {
           <RouterLink :to="{ name: 'settings', hash: '#discover' }" class="link ml-1 text-[15px]">Settings</RouterLink>
         </p>
 
-        <p v-if="!query" class="mt-10 max-w-[52ch] text-[15px] text-ink-muted">
-          Search {{ enabled.map((s) => s.label).join(' and ') || 'the open libraries' }} by title or author.
-          Polish letters are optional: <span class="italic">zeromski</span> finds Żeromski.
-        </p>
-        <p v-else-if="searched && !items.length && !loading" class="mt-10 text-[15px] text-ink-muted">
+        <p v-if="searched && !items.length && !loading && query" class="mt-10 text-[15px] text-ink-muted">
           Nothing found for “{{ query }}”.
         </p>
+        <p
+          v-else-if="searched && !items.length && !loading && enabled.length && !syncing && !pendingLabels.length && !brokenSources.length"
+          class="mt-10 text-[15px] text-ink-muted"
+        >
+          No books match these filters.
+        </p>
 
-        <template v-if="query && items.length">
+        <template v-if="items.length">
           <p class="label-caps mb-1 mt-9" aria-live="polite">{{ plural(total, 'book', 'books') }}</p>
           <ul class="results" :class="{ 'is-stale': loading }">
             <li v-for="r in items" :key="r.id" class="result">

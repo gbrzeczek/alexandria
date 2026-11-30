@@ -97,7 +97,7 @@ const reduceMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)')
 let finishTransition: (() => void) | null = null
 
 router.beforeResolve((to, from) => {
-  if (!from.matched.length || to.fullPath === from.fullPath) return
+  if (!from.matched.length || to.path === from.path) return
   if (typeof document.startViewTransition !== 'function' || reduceMotion()) return
   return new Promise<void>((resolveNavigation) => {
     const transition = document.startViewTransition(
