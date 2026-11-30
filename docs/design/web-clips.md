@@ -17,7 +17,6 @@ on a Kindle or in the in-app reader:
 - tables, block quotes, and lists.
 
 **Non-goals.**
-- Typing or pasting a URL into the app (considered and dropped: too clumsy on a phone).
 - Clipping whole sites, following pagination or crawling.
 - Pages that only render inside a logged-in app. The Safari path captures what the browser shows,
   so pages you are logged into work, but their images may not (§5.3).
@@ -31,8 +30,8 @@ iOS is the main target (SPEC §3.9), and it decides the design.
 |---|---|---|---|
 | **iPhone / iPad, Safari** (and in-app browsers built on Safari View Controller) | An **Apple Shortcut** "Alexandria" in the share sheet | The **page as it is rendered** (HTML), the URL, and any selected text | Best: logged-in and JavaScript-rendered pages work |
 | **Android, Chrome / Edge / Samsung Internet** (installed PWA) | Web Share Target: "Alexandria" in the share sheet | The **URL** only; the server downloads the page | Good for public pages |
-| iOS Chrome / Firefox / Edge | Not supported | — | Their share sheet passes only a URL, and "Run JavaScript on Web Page" works only on Safari pages |
-| Desktop | Not in this milestone | — | A bookmarklet could come later (§12) |
+| **Anywhere, in the app** | **Add books › From the web**: paste a URL (§4.1) | The **URL** only; the server downloads the page | Good for public pages; the way in for iOS Chrome/Firefox and desktop |
+| iOS Chrome / Firefox / Edge share sheet | Not supported (copy the link and use From the web) | — | Their share sheet passes only a URL, and "Run JavaScript on Web Page" works only on Safari pages |
 
 ### 2.1 Why not the PWA's share target on iOS
 
@@ -169,6 +168,29 @@ worth the feature. Record the results in this section.
 - The service worker needs no change: `/share` is a navigation, served network-first with the
   shell as fallback. Offline, the page says the server can't be reached. Clips are not queued.
 
+### 4.1 Add books › From the web (paste a URL)
+
+The way in that works on every device and browser. It needs no Shortcut or token, and most public
+articles (blogs, docs, news without a hard paywall, Wikipedia) download fine from the server.
+
+- The existing **Add books** dialog gains a second section under the drop zone: **From the web**, a
+  URL field (`type="url"`, `inputmode="url"`, 16 px so iOS doesn't zoom), a **Paste** button
+  and **Clip**. It uses the same **Into** destination select as file uploads.
+- **Paste** reads `navigator.clipboard.readText()` from the button press (iOS allows it only after a
+  tap, and shows its own Paste prompt). If the clipboard holds text with a link in it, the first
+  `http(s)` URL is taken. Where the clipboard API is missing or refused, the field is focused so
+  the system paste works.
+- Enter or **Clip** posts `POST /clips {url, library_id, folder_id}` with the session cookie. The
+  clip joins the dialog's item list like an upload: the URL (then the page title once the job
+  knows it) with a progress bar, then **Added** → open the book. Duplicates show "Already in
+  <library>" with Open and **Clip again** (`again: true`). Several URLs can be clipped one after
+  another. A field with several URLs (one per line) queues each.
+- Failures are shown inline on the row with "Try again". Server downloads can't get past
+  paywalls, logins or bot checks, and the message says so: "Couldn't read this page from the
+  server (403). On iPhone, share it from Safari with the Alexandria Shortcut instead." Pages that
+  need JavaScript to show their text fail the same way, with "Couldn't find an article on this page".
+- The `/share` route (§4) reuses this component with the URL filled in.
+
 ## 5. Server pipeline
 
 ### 5.1 The request: `POST /api/v1/clips`
@@ -193,7 +215,7 @@ Thin, as the AGENTS.md invariants require:
 
 Each step reports progress and calls `check()`.
 
-1. **Load the page.** From the staged payload; or, when only a URL arrived (Android), download it
+1. **Load the page.** From the staged payload; or, when only a URL arrived (Android, From the web), download it
    through `PoliteClient.download` (provider `web`, 30 s, at most 10 MB, `text/html` or
    `application/xhtml+xml` only, every redirect host-checked, loopback and private addresses
    refused as for cover URLs). Decode it with the declared charset, else the sanitizer's detection
@@ -407,7 +429,7 @@ The Shortcut cannot use the PWA's session cookie, so it needs a long-lived token
   the Shortcut" (the iCloud link), **Create token** (name, shown once, Copy), the token list
   (name, `alx_1a2b…`, last used, Revoke), and "Build it yourself" (the six steps and a Copy button
   for the script). Help behind ⓘ: Allow Running Scripts, the per-site prompt, Safari only.
-- **`/share` route** (§4).
+- **Add books › From the web** (§4.1), and the **`/share` route** built on the same component (§4).
 - **Jobs:** `clip` jobs show the page title and site; failures go under Needs attention with
   "Try again".
 - **Book page:** "From <site>" with the URL. "Clip again" re-queues from the stored URL with
@@ -439,9 +461,10 @@ The Shortcut cannot use the PWA's session cookie, so it needs a long-lived token
 ## 12. Milestones
 
 0. **Spike (§3.4):** the Shortcut on a real iPhone against an echo endpoint. Go/no-go.
-1. **7a — Pipeline without AI:** `api_tokens`, `POST /clips`, the `clip` job (staged HTML and server
-   download), readability selection, images, code, references, EPUB, cover, ingest. Settings ›
-   Web clips with tokens and the build-it-yourself guide.
+1. **7a — Pipeline without AI:** `POST /clips`, the `clip` job (server download first, then staged
+   HTML), readability selection, images, code, references, EPUB, cover, ingest, and **Add books ›
+   From the web**, which makes the pipeline usable end to end without a phone. Then `api_tokens`
+   and Settings › Web clips with tokens and the build-it-yourself guide.
 2. **7b — AI selection:** outline, prompt, validation and fallback, metadata from the model.
 3. **7c — Android and polish:** `share_target`, the `/share` route, the published iCloud link,
    "Clip again".
@@ -460,6 +483,10 @@ original so a clip can be re-processed with a better model (§13).
   and offline reading with no extra work.
 - **The same article is not clipped twice** unless `again` is set. Every clip is a different file,
   so content hashes can't detect repeats; the normalised URL in `source_ref` does.
-- **URL-only from the iOS Shortcut is not offered.** Chrome and Firefox on iOS share only a URL, and
-  a server download loses the logged-in and JavaScript-rendered pages that make the Safari path
-  worthwhile. Android uses a server download because the share target gives nothing else.
+- **Server download covers most pages; the Shortcut covers the rest.** Pasting a URL (§4.1) and the
+  Android share target both have the server download the page. That is enough for most public
+  articles and works in any browser. The Safari Shortcut exists for what a server can't fetch:
+  logged-in, paywalled-but-subscribed and JavaScript-rendered pages.
+- **The iOS Shortcut accepts Safari pages only.** In Chrome or Firefox on iOS it could only send a
+  URL, which From the web already handles. So it stays out of their share sheets rather than
+  quietly giving a worse result.
