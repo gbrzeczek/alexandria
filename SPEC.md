@@ -12,6 +12,7 @@ Core capabilities:
 - Inspect EPUBs (and original PDFs) directly in the browser.
 - Send EPUBs to multiple Kindle devices/accounts via SMTP and track delivery history.
 - Discover public-domain books in open libraries (Wolne Lektury, Project Gutenberg, OPDS catalogues) and add them in one click.
+- (Planned) Clip web articles into reader-mode EPUBs from the share sheet.
 
 Target runtime: single Docker container on modest home-server hardware (e.g., Intel Core i3, 8 GB RAM; no local LLM inference), accessed over Tailscale / private network (with DNS).
 
@@ -188,6 +189,17 @@ Target runtime: single Docker container on modest home-server hardware (e.g., In
 - **Gutenberg mirror:** an optional download mirror (`discover_sources.config_json.mirror_url`, absolute http(s) without query, fragment or login, trailing `/` removed; empty = `www.gutenberg.org`). Book files are requested as `<base>/cache/epub/<id>/pg<id>-images-3.epub`, then `pg<id>-images.epub`, `pg<id>.epub` (TXT: `pg<id>.txt`), from the mirror first and then the main site, so a dead or stale mirror never blocks a download; the job log and `downloaded_from` say which host served it. The catalogue always comes from the main site.
 - **UI:** a **Discover** page in the sidebar (search field debounced ~120 ms keeping the previous results, language select, a chip per enabled source, "Adds to <library>"; rows with a thumbnail straight from the source (`referrerpolicy=no-referrer`), title, author, source · language, licence/subjects and the EU note behind ⓘ, a format picker (EPUB first) and **Add** → progress → **In library**; failures inline with "Try again"). Settings › Discover: a switch, "Refresh catalogue", "Remove" (OPDS) and a status line (count and last update, a partial-catalogue note, the running download, or the error) per source, the Gutenberg mirror field, and "Add OPDS catalogue…" (address and optional name). Failed downloads and syncs appear under Jobs › Needs attention until a newer attempt.
 
+### 3.11 Web Clips (planned, Milestone 7)
+Full design: `docs/design/web-clips.md`. Nothing here is built yet; this section becomes the settled behaviour once it is.
+- **Goal:** Share → Alexandria on a web page produces a reader-mode EPUB of the article in the library: no navigation, ads or "related" lists; figures, footnotes/citations, links, tables and code blocks kept (code character for character).
+- **Entry points:** iOS has no Web Share Target (WebKit does not implement `share_target`, and every iOS browser is WebKit), so:
+  - **iPhone/iPad (Safari):** an Apple Shortcut in the share sheet. **Run JavaScript on Web Page** captures the rendered DOM synchronously (image addresses as loaded, any selection over 200 characters), and **Get Contents of URL** POSTs it to `/api/v1/clips` with a scoped API token. Distributed as one iCloud link with import questions (server address, token), with build-it-yourself steps as a fallback. Unsigned `.shortcut` files can't be imported, so Alexandria does not generate one per server. A device check (design §3.4) gates the milestone.
+  - **Android (installed PWA):** `share_target` (GET → `/share`); the server downloads the URL.
+  - Pasting URLs into the app, and iOS Chrome/Firefox (URL-only shares), are out of scope.
+- **Pipeline** (the `clip` job, fetch lane; the request only validates, checks for duplicates by normalised URL (`books.source_ref = web:<url>`) and stages the payload): parse → page metadata (JSON-LD, OpenGraph) → split into numbered blocks plus a readability candidate → **selection** → assemble from the page's own nodes → images (downloaded server-side with the page as `Referer`, SSRF rules as for cover URLs, JPEG/PNG ≤ 1600 px, caps) → footnotes as EPUB 3 endnotes, a "Links" section with full URLs, a title page with source and capture date → EPUB through the sanitizer → `books.ingest_staged` with a `Seed` (`provider:web`), then `enrich` without external lookups. Lead image or a generated cover.
+- **AI selection** (Text profile, optional): the model sees a compact outline (block id, tag, length, link density, readability's choice, ~160-character preview; images' size, alt text and caption) and answers with JSON: block ids/ranges to keep plus missing metadata. It never writes article text, so it cannot paraphrase, damage code or bring in text injected into the page. Implausible answers fall back to readability, which is also the path without AI. One call plus one retry, token-capped.
+- **API tokens:** `api_tokens` (SHA-256 hashed, shown once, revocable, scope `clips` only), accepted by `auth.require_scope("clips")` on `POST /clips` alongside the session cookie.
+
 ---
 
 ## 4. Data Model (SQLite)
@@ -290,3 +302,4 @@ alexandria/
 4. **Milestone 4 — Reader & Send to Kindle:** Embedded `epubjs` reader (+ original PDF toggle), SMTP sender with Gmail preset, image compression for oversized EPUBs, multi-target management, send history logs.
 5. **Milestone 5 — Operational Polish:** Optional single-user auth (first-run setup + Settings), SMTP/AI connection test endpoints, container healthcheck, and reading progress tracking (discrete cover progress bar + reader resume). Watched inbox folders dropped.
 6. **Milestone 6 — Discover:** (6a) Wolne Lektury and Project Gutenberg catalogues, local search, fetch into the active library, Gutenberg mirror, Discover lane; (6b) OPDS catalogues with Ebooks libres et gratuits as a default, added and removed in Settings. Design: `docs/design/discover.md`.
+7. **Milestone 7 — Web Clips (planned):** (0) Shortcut spike on an iPhone, go/no-go; (7a) `POST /clips`, API tokens, the `clip` job with readability selection, images, code, references, EPUB and cover; (7b) AI block selection; (7c) Android `share_target`, the `/share` route, the published Shortcut link. Design: `docs/design/web-clips.md`.
