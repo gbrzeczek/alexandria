@@ -85,6 +85,7 @@ def _row(source: str, e: Entry, now: object) -> dict[str, object]:
         "license": e.license,
         "cover_url": e.cover_url,
         "cover_color": e.cover_color,
+        "image_url": e.image_url,
         "formats_json": json.dumps(e.formats, ensure_ascii=False),
         "detail_url": e.detail_url,
         "updated_at": now,
@@ -221,6 +222,10 @@ class CatalogSyncHandler:
             ctx.progress(0.5, f"Indexing {len(catalogue.entries):,} books")
             count = store(self.db, name, catalogue.entries, ctx.check)
             ctx.log("sync", f"{count:,} books in the catalogue")
+            if catalogue.partial:
+                ctx.log(
+                    "sync", "Stopped at the page limit; the rest of the catalogue is not indexed"
+                )
 
         with self.db.sessionmaker() as s:
             row = s.get(DiscoverSource, name)
@@ -230,6 +235,7 @@ class CatalogSyncHandler:
                 row.last_error = None
                 if count is not None:
                     row.entry_count = count
+                    row.partial = catalogue.partial
                 s.execute(
                     text("UPDATE jobs SET result_json = :r WHERE id = :id"),
                     {

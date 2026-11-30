@@ -1,0 +1,96 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns:app="http://www.w3.org/2007/app" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:opds="http://opds-spec.org/" xml:lang="fr" xmlns:opensearch="http://a9.com/-/spec/opensearch/1.1/" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:thr="http://purl.org/syndication/thread/1.0" xmlns="http://www.w3.org/2005/Atom">
+   <id>https://www.ebooksgratuits.com/opds/feed.php</id>
+   <link type="text/html" href="https://www.ebooksgratuits.com/ebooks.php" rel="alternate"/>
+   <link type="application/atom+xml" href="https://www.ebooksgratuits.com/opds/feed.php" rel="self"/>
+   <link type="application/opensearchdescription+xml" href="/opds/opensearch.xml" rel="search" title="Rechercher sur Ebooksgratuits"/>
+   <title>Liste des ebooks</title>
+  <published>2026-11-30T01:41:02Z</published>
+  <icon>https://www.ebooksgratuits.com/favicon.png</icon>
+  <author>
+    <name>Ebooks libres et gratuits - Catalogue des livres</name>
+    <uri>https://www.ebooksgratuits.com</uri>
+    <email>contact@ebooksgratuits.com</email>
+  </author>
+  <link type="application/atom+xml" href="/opds/feed.php" rel="start" title="OPDS Catalog"/>
+
+<opensearch:totalResults>3278</opensearch:totalResults>
+<opensearch:itemsPerPage>100</opensearch:itemsPerPage>
+<link type="application/atom+xml" href="https://www.ebooksgratuits.com/opds/feed.php?page=1" rel="next" title="Next Page"/>
+   <entry>
+      <title>Peer Gynt</title>
+      <id>https://www.ebooksgratuits.com/details.php?book=3538</id>
+      <author>
+         <name>Ibsen, Henrik</name>
+         <uri>https://www.ebooksgratuits.com/ebooks.php?auteur=Ibsen_Henrik</uri>
+      </author>
+      <published>2026-11-10T00:00:00-08:00</published>
+      <dcterms:language>fr</dcterms:language>
+      <link type="text/html" href="https://www.ebooksgratuits.com/details.php?book=3538" rel="alternate" title="Voir sur ebooksgratuits.com" />
+      <link type="application/atom+xml" href="https://www.ebooksgratuits.com/opds/feed.php?mode=author&amp;id=411" rel="related" title="Du même auteur" />
+      <category term="Théâtre" label="Théâtre"/>
+      <content type="text"><![CDATA[«Peer Gynt» est un drame poétique devenu pièce de théâtre de l'auteur norvégien Henrik Ibsen sur une musique du compositeur Edvard Grieg. Elle est jouée pour la première fois au Christiania Theatre d'Oslo le 24 février 1876 et reçoit un accueil triomphal auquel la scénographie vivante et surtout la musique apportent leur concours. Elle s'inscrit dans une série de trois pièces épiques avec Brand et Empereur et Galiléen.La pièce est une farce douce-amère proposant une quête de l'identité indéfinissable, remplie d'humour sous des dehors graves, et débordant de charges satiriques. L'histoire peut se résumer ainsi : un antihéros, prétentieux, aventureux et rêveur, part défier le vaste monde, traverse diverses expériences avant de découvrir que la véritable réalisation de soi passe par l'authenticité et la responsabilité.<br /><br />Édition Ebooks libres et gratuits.]]></content>
+      <dcterms:source>https://www.ebooksgratuits.com/ebooks.php</dcterms:source>
+      <link type="application/epub+zip" href="https://www.ebooksgratuits.com/newsendbook.php?id=3538&amp;format=epub" rel="http://opds-spec.org/acquisition" />
+      <link type="application/x-mobipocket-ebook" href="https://www.ebooksgratuits.com/newsendbook.php?id=3538&amp;format=mp" rel="http://opds-spec.org/acquisition" />
+      <link type="application/pdf" href="https://www.ebooksgratuits.com/newsendbook.php?id=3538&amp;format=pdf" rel="http://opds-spec.org/acquisition" />
+      <link type="application/zip" href="https://www.ebooksgratuits.com/newsendbook.php?id=3538&amp;format=so" rel="http://opds-spec.org/acquisition" />
+   </entry>
+   <entry>
+      <title>La Faustin</title>
+      <id>https://www.ebooksgratuits.com/details.php?book=3533</id>
+      <author>
+         <name>Goncourt, Edmond de</name>
+         <uri>https://www.ebooksgratuits.com/ebooks.php?auteur=Goncourt_Edmond+de</uri>
+      </author>
+      <published>2026-11-10T00:00:00-08:00</published>
+      <dcterms:language>fr</dcterms:language>
+      <link type="text/html" href="https://www.ebooksgratuits.com/details.php?book=3533" rel="alternate" title="Voir sur ebooksgratuits.com" />
+      <link type="application/atom+xml" href="https://www.ebooksgratuits.com/opds/feed.php?mode=author&amp;id=711" rel="related" title="Du même auteur" />
+      <category term="Romans" label="Romans"/>
+      <content type="text"><![CDATA[L'héroïne du roman, une tragédienne – La Faustin - étale des moeurs plutôt légères. Elle est arrivée au moment où elle se sent l'envie de tout abandonner, l'envie de retrouver son amour d'autrefois. Ils se retrouvent... Elle démissionne... Ce roman nous trace l'histoire pleine de sensibilité d'une femme du peuple, ayant atteint la célébrité et quittant tout par amour. Qui sera le plus fort l'Amour ou le Théâtre'<br /><br />Édition Ebooks libres et gratuits.]]></content>
+      <dcterms:source>https://www.ebooksgratuits.com/ebooks.php</dcterms:source>
+      <link type="application/epub+zip" href="https://www.ebooksgratuits.com/newsendbook.php?id=3533&amp;format=epub" rel="http://opds-spec.org/acquisition" />
+      <link type="application/x-mobipocket-ebook" href="https://www.ebooksgratuits.com/newsendbook.php?id=3533&amp;format=mp" rel="http://opds-spec.org/acquisition" />
+      <link type="application/pdf" href="https://www.ebooksgratuits.com/newsendbook.php?id=3533&amp;format=pdf" rel="http://opds-spec.org/acquisition" />
+      <link type="application/zip" href="https://www.ebooksgratuits.com/newsendbook.php?id=3533&amp;format=so" rel="http://opds-spec.org/acquisition" />
+   </entry>
+   <entry>
+      <title>Les Capucins ou Le Secret du Cabinet noir</title>
+      <id>https://www.ebooksgratuits.com/details.php?book=3541</id>
+      <author>
+         <name>Guénard, Élizabeth</name>
+         <uri>https://www.ebooksgratuits.com/ebooks.php?auteur=Gu%C3%A9nard_%C3%89lizabeth</uri>
+      </author>
+      <published>2026-11-10T00:00:00-08:00</published>
+      <dcterms:language>fr</dcterms:language>
+      <link type="text/html" href="https://www.ebooksgratuits.com/details.php?book=3541" rel="alternate" title="Voir sur ebooksgratuits.com" />
+      <link type="application/atom+xml" href="https://www.ebooksgratuits.com/opds/feed.php?mode=author&amp;id=713" rel="related" title="Du même auteur" />
+      <category term="Romans" label="Romans"/>
+      <content type="text"><![CDATA[Roman gothique et libertin. Le père François Durolet, enfilant l'habit de capucin bien contre son gré, découvre les écarts possibles par rapport aux voeux de pauvreté et de chasteté. Il entame des aventures galantes et fait la rencontre de Joséphine, une jeune femme naïve qu'il séduit et installe dans la pénombre d'un «cabinet noir» pour vivre une idylle secrète. Le récit dépeint les mœurs légères, les intrigues et les débauches attribuées à certains ordres religieux de l'époque, tout en rebondissant sur d'autres personnages, comme la soeur de François, Adélaïde, séduite par un autre religieux (le père Séraphin), et les manoeuvres du supérieur, le père Boniface.<br /><br />Édition Ebooks libres et gratuits.]]></content>
+      <dcterms:source>https://www.ebooksgratuits.com/ebooks.php</dcterms:source>
+      <link type="application/epub+zip" href="https://www.ebooksgratuits.com/newsendbook.php?id=3541&amp;format=epub" rel="http://opds-spec.org/acquisition" />
+      <link type="application/x-mobipocket-ebook" href="https://www.ebooksgratuits.com/newsendbook.php?id=3541&amp;format=mp" rel="http://opds-spec.org/acquisition" />
+      <link type="application/pdf" href="https://www.ebooksgratuits.com/newsendbook.php?id=3541&amp;format=pdf" rel="http://opds-spec.org/acquisition" />
+      <link type="application/zip" href="https://www.ebooksgratuits.com/newsendbook.php?id=3541&amp;format=so" rel="http://opds-spec.org/acquisition" />
+   </entry>
+   <entry>
+      <title>Veillées de la famille</title>
+      <id>https://www.ebooksgratuits.com/details.php?book=3532</id>
+      <author>
+         <name>Féval, Paul</name>
+         <uri>https://www.ebooksgratuits.com/ebooks.php?auteur=F%C3%A9val_Paul</uri>
+      </author>
+      <published>2026-11-10T00:00:00-08:00</published>
+      <dcterms:language>fr</dcterms:language>
+      <link type="text/html" href="https://www.ebooksgratuits.com/details.php?book=3532" rel="alternate" title="Voir sur ebooksgratuits.com" />
+      <link type="application/atom+xml" href="https://www.ebooksgratuits.com/opds/feed.php?mode=author&amp;id=51" rel="related" title="Du même auteur" />
+      <category term="Nouvelles - Contes" label="Nouvelles - Contes"/>
+      <content type="text"><![CDATA[Ce volume regroupe neuf contes, dont, le plus connu, «Le club des phoques» : 1793. Malescot, employé au radoub des navires, s'est vu renvoyé de tous ses emplois à cause de son caractère épouvantable. Réduit à une vie de misère, il survit en pêchotant du côté de Saint-Malo. Nageur exceptionnel et très endurant, il a déjà sauvé la vie de nombreux naufragés lors de grosses tempêtes. Appelé à sauver le marquis de Saint-Jouan, noble breton fuyant la révolution française et qui cherche à gagner l'Angleterre, il s'empare de sa fortune contenue dans un coffre et après l'avoir assommé, le laisse pour noyé. Abandonnant alors à leur misère sa femme malade et sa fille, il part pour Londres où il usurpe l'identité de Saint-Jouan, mène grand train et fait partie du Club des Phoques où les exploits des nageurs d'exception sont célébrés et font l'objet de gros paris. Malescot devient le roi des Phoques jusqu'au jour où, dix ans plus tard, se présente un mystérieux Edouard Lansel, nageur émérite...«Les Bourgeois de Vitré» nous conte l'histoire de Gérard de Pelhédou, maître des Bourgeois de Vitré. Pour être et rester Bourgeois, il ne suffit pas d'être honnête homme, il faut encore que tous les membres de la famille à laquelle on appartient soient sans reproche, sous peine d‘être déchu du titre. Or un sien cousin le fait chanter et le mène droit à la ruine et au déshonneur. De quels expédients Gérard de Pelhédou devra-t-il user pour se sortir de cette situation'«Madame Desgibecières» est une femme très organisée et mystérieuse dont on pourrait dire qu'elle maîtrisa avant l'heure la technique de l'enseignement privé et de la publicité pour créer et mener de main de maître le pensionnat: L'Éducation Moderne des Familles.Les noms ronflants des matières enseignées en jettent plein la vue et ne peuvent qu'impressionner...<br /><br />Édition Ebooks libres et gratuits.]]></content>
+      <dcterms:source>https://www.ebooksgratuits.com/ebooks.php</dcterms:source>
+      <link type="application/epub+zip" href="https://www.ebooksgratuits.com/newsendbook.php?id=3532&amp;format=epub" rel="http://opds-spec.org/acquisition" />
+      <link type="application/x-mobipocket-ebook" href="https://www.ebooksgratuits.com/newsendbook.php?id=3532&amp;format=mp" rel="http://opds-spec.org/acquisition" />
+      <link type="application/pdf" href="https://www.ebooksgratuits.com/newsendbook.php?id=3532&amp;format=pdf" rel="http://opds-spec.org/acquisition" />
+      <link type="application/zip" href="https://www.ebooksgratuits.com/newsendbook.php?id=3532&amp;format=so" rel="http://opds-spec.org/acquisition" />
+   </entry>
+</feed>

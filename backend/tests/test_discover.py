@@ -117,6 +117,7 @@ def test_builtin_sources_are_listed(client: TestClient) -> None:
     assert [(s["name"], s["enabled"], s["entry_count"]) for s in sources] == [
         ("wolnelektury", True, 0),
         ("gutenberg", True, 0),
+        ("opds-ebooksgratuits", False, 0),  # a default OPDS catalogue, off until turned on
     ]
 
 

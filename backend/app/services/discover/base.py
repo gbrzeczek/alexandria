@@ -34,6 +34,7 @@ class Entry:
     license: str | None = None
     cover_url: str | None = None
     cover_color: str | None = None
+    image_url: str | None = None
     formats: dict[str, str] = field(default_factory=dict)
     detail_url: str | None = None
 
@@ -44,6 +45,8 @@ class Catalogue:
 
     entries: list[Entry] | None
     etag: str | None
+    # True when the sync stopped at its limit before the end of the catalogue.
+    partial: bool = False
 
 
 @dataclass

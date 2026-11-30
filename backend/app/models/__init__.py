@@ -220,6 +220,8 @@ class DiscoverSource(Base):
     etag: Mapped[str | None] = mapped_column(String(200))
     entry_count: Mapped[int] = mapped_column(Integer, default=0)
     last_error: Mapped[str | None] = mapped_column(Text)
+    # The last sync stopped at its page limit, so only part of the catalogue is searchable.
+    partial: Mapped[bool] = mapped_column(Boolean, default=False)
 
 
 class DiscoverEntry(Base):
@@ -243,6 +245,8 @@ class DiscoverEntry(Base):
     license: Mapped[str | None] = mapped_column(String(200))
     cover_url: Mapped[str | None] = mapped_column(String(1024))
     cover_color: Mapped[str | None] = mapped_column(String(7))
+    # A full-size cover for the book itself, when the catalogue has one besides the thumbnail.
+    image_url: Mapped[str | None] = mapped_column(String(1024))
     # ``{"epub": url, …}`` when the catalogue lists files up front; else resolved at fetch time.
     formats_json: Mapped[str] = mapped_column(Text, default="{}")
     detail_url: Mapped[str | None] = mapped_column(String(1024))

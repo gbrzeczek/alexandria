@@ -5,16 +5,19 @@ in the fetch lane (``app.state.fetch_worker``) so downloads never wait behind a 
 """
 
 import json
+from urllib.parse import urlsplit
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.models import DiscoverSource
-from app.schemas import BookSource, DiscoverSourceOut, DiscoverSourcePatch
+from app.models import DiscoverEntry, DiscoverSource
+from app.schemas import BookSource, DiscoverSourceCreate, DiscoverSourceOut, DiscoverSourcePatch
 from app.services.discover import catalog
+from app.services.discover.base import config
 from app.services.discover.sources import SOURCES
 from app.services.discover.sources.gutenberg import mirror_url, normalize_mirror
-from app.services.errors import Invalid
+from app.services.discover.sources.opds import new_source_name, normalize_url
+from app.services.errors import Conflict, Invalid
 from app.services.worker import Worker
 
 JOB_TYPES = (catalog.CATALOG_SYNC, "fetch")
@@ -30,13 +33,59 @@ def source_out(session: Session, source: DiscoverSource) -> DiscoverSourceOut:
         entry_count=source.entry_count,
         last_error=source.last_error,
         mirror_url=mirror_url(source) if source.kind == "gutenberg" else None,
+        url=str(config(source).get("url") or "") or None if source.kind == "opds" else None,
         syncing=catalog.active_sync(session, source.name) is not None,
+        partial=source.partial,
+        removable=source.kind == "opds",
     )
 
 
 def list_sources(session: Session) -> list[DiscoverSourceOut]:
-    rows = session.scalars(select(DiscoverSource).order_by(DiscoverSource.name.desc()))
+    # The built-in sources first (Wolne Lektury, Gutenberg), then OPDS catalogues by name.
+    order = {"wolnelektury": 0, "gutenberg": 1}
+    rows = sorted(
+        session.scalars(select(DiscoverSource)),
+        key=lambda s: (order.get(s.kind, 2), s.label.casefold()),
+    )
     return [source_out(session, s) for s in rows]
+
+
+def add_source(session: Session, worker: Worker, req: DiscoverSourceCreate) -> DiscoverSourceOut:
+    """Add an OPDS catalogue and queue its first sync (which finds out if it is one)."""
+    try:
+        url = normalize_url(req.url)
+    except ValueError as exc:
+        raise Invalid(str(exc)) from exc
+    existing = list(session.scalars(select(DiscoverSource)))
+    for s in existing:
+        if s.kind == "opds" and config(s).get("url") == url:
+            raise Conflict(f"This catalogue is already listed as {s.label}")
+    label = (req.label or "").strip() or urlsplit(url).hostname or url
+    source = DiscoverSource(
+        name=new_source_name(url, {s.name for s in existing}),
+        label=label[:200],
+        kind="opds",
+        enabled=True,
+        config_json=json.dumps({"url": url}),
+        entry_count=0,
+        partial=False,
+    )
+    session.add(source)
+    session.flush()
+    catalog.enqueue_sync(session, worker, source)
+    session.commit()
+    return source_out(session, source)
+
+
+def remove_source(session: Session, name: str) -> None:
+    source = catalog.get_source(session, name)
+    if source.kind != "opds":
+        raise Invalid("Built-in sources can be turned off, not removed")
+    if catalog.active_sync(session, name) is not None:
+        raise Conflict("Wait until this catalogue has finished refreshing")
+    catalog.drop_entries(session, name)
+    session.delete(source)
+    session.commit()
 
 
 def update_source(
@@ -80,8 +129,11 @@ def book_source(session: Session, ref: str | None) -> BookSource | None:
     name, source_id = ref.split(":", 1)
     source = session.get(DiscoverSource, name)
     impl = SOURCES.get(source.kind) if source is not None else None
-    return BookSource(
-        ref=ref,
-        label=source.label if source is not None else name,
-        url=impl.page_url(source_id) if impl is not None else None,
-    )
+    url = impl.page_url(source_id) if impl is not None else None
+    if url is None:
+        url = session.scalar(
+            select(DiscoverEntry.detail_url).where(
+                DiscoverEntry.source == name, DiscoverEntry.source_id == source_id
+            )
+        )
+    return BookSource(ref=ref, label=source.label if source is not None else name, url=url)

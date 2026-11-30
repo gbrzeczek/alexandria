@@ -1,11 +1,12 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Query, Request, status
+from fastapi import APIRouter, Query, Request, Response, status
 
 from app.api.deps import SessionDep
 from app.schemas import (
     DiscoverFetchRequest,
     DiscoverPage,
+    DiscoverSourceCreate,
     DiscoverSourceOut,
     DiscoverSourcePatch,
     JobDetail,
@@ -25,6 +26,21 @@ def _lane(request: Request) -> Worker:
 @router.get("/sources", response_model=list[DiscoverSourceOut])
 def list_sources(session: SessionDep) -> list[DiscoverSourceOut]:
     return service.list_sources(session)
+
+
+@router.post("/sources", response_model=DiscoverSourceOut, status_code=status.HTTP_201_CREATED)
+def add_source(
+    req: DiscoverSourceCreate, session: SessionDep, request: Request
+) -> DiscoverSourceOut:
+    out = service.add_source(session, _lane(request), req)
+    _lane(request).wake()
+    return out
+
+
+@router.delete("/sources/{name}", status_code=status.HTTP_204_NO_CONTENT)
+def remove_source(name: str, session: SessionDep) -> Response:
+    service.remove_source(session, name)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.patch("/sources/{name}", response_model=DiscoverSourceOut)

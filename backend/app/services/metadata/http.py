@@ -217,13 +217,15 @@ class PoliteClient:
         interval: float = 1.0,
         headers: dict[str, str] | None = None,
         check: Callable[[], None] | None = None,
+        timeout: float = 60.0,
     ) -> Download:
         """Stream ``url`` into ``dest`` (not cached), spaced like :meth:`get`.
 
         Redirects are followed by hand so every hop passes the host check. ``304`` (for a
         conditional request) and ``404`` come back as a status; timeouts, 429, 401/403 and 5xx
         raise :class:`ProviderUnavailable`; anything else unusable raises :class:`FetchError`.
-        ``check`` runs between chunks (job cancellation).
+        ``check`` runs between chunks (job cancellation). ``timeout`` (seconds between bytes) is
+        longer than for lookups: catalogue pages and books come from slower servers.
         """
         lock = self._wait_turn(provider, interval)
         try:
@@ -235,7 +237,11 @@ class PoliteClient:
                 self.requests.append(url)
                 try:
                     with self._client.stream(
-                        "GET", url, headers=headers or {}, follow_redirects=False
+                        "GET",
+                        url,
+                        headers=headers or {},
+                        follow_redirects=False,
+                        timeout=httpx.Timeout(timeout, connect=10.0),
                     ) as r:
                         if r.is_redirect and r.headers.get("location"):
                             url = str(r.url.join(r.headers["location"]))

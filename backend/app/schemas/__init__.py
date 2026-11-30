@@ -605,7 +605,18 @@ class DiscoverSourceOut(BaseModel):
     last_error: str | None
     # Gutenberg only: the download mirror (null = www.gutenberg.org).
     mirror_url: str | None = None
+    # OPDS only: the catalogue's address.
+    url: str | None = None
     syncing: bool = False
+    # The last sync stopped at its page limit: only part of the catalogue is searchable.
+    partial: bool = False
+    # OPDS catalogues can be removed; the built-in sources only turned off.
+    removable: bool = False
+
+
+class DiscoverSourceCreate(BaseModel):
+    url: str = Field(min_length=8, max_length=1000)
+    label: str | None = Field(default=None, max_length=200)
 
 
 class DiscoverSourcePatch(BaseModel):

@@ -99,7 +99,7 @@ def search(
                 cover_url=e.cover_url,
                 cover_color=e.cover_color,
                 formats=ordered(impl.formats(e) if impl else list(entry_formats(e))),
-                url=impl.page_url(e.source_id) if impl else None,
+                url=(impl.page_url(e.source_id) if impl else None) or e.detail_url,
                 eu_note=eu_note(e, year),
                 in_library_book_id=owned.get(e.id),
             )
