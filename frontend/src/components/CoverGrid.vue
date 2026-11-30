@@ -668,7 +668,7 @@ defineExpose({ layout })
   opacity: 1;
 }
 
-/* Ink overlay with title/author slides up from the bottom edge. */
+/* Ink overlay with title/author fades in over the bottom edge. */
 .cover-overlay {
   position: absolute;
   inset: auto 0 0 0;
@@ -677,27 +677,20 @@ defineExpose({ layout })
   gap: 6px;
   padding: 28px 10px 10px;
   background: linear-gradient(to top, rgb(31 27 22 / 0.92) 55%, rgb(31 27 22 / 0));
-  transform: translateY(101%);
   opacity: 0;
-  /* Hidden, it hangs below the cover: it must not catch the pointer, or hovering just below a
-     cover would reveal it, slide it away from the pointer and loop. */
   pointer-events: none;
-  transition:
-    transform 140ms var(--ease-calm),
-    opacity 120ms var(--ease-calm);
+  transition: opacity 140ms ease-out;
   overflow: hidden;
 }
 .cover:hover .cover-overlay,
 .cover:focus-visible .cover-overlay,
 .cover.is-revealed .cover-overlay {
-  transform: translateY(0);
   opacity: 1;
   pointer-events: auto;
-  transition-duration: 200ms, 160ms;
+  transition: opacity var(--duration-overlay) ease-in;
 }
 .cover-grid.is-marquee .cover-overlay,
 .cover-grid.is-selecting .cover-overlay {
-  transform: translateY(101%);
   opacity: 0;
   pointer-events: none;
 }
@@ -730,7 +723,6 @@ defineExpose({ layout })
 @media (hover: none) {
   .cover-overlay,
   .cover-grid.is-selecting .cover-overlay {
-    transform: none;
     opacity: 1;
     pointer-events: auto;
     padding: 34px 8px 7px 9px;
@@ -884,10 +876,6 @@ defineExpose({ layout })
   .cover:hover .cover-lift,
   .cover:focus-visible .cover-lift,
   .cover.is-revealed .cover-lift {
-    transform: none;
-  }
-  .cover-overlay,
-  .cover:hover .cover-overlay {
     transform: none;
   }
 }
