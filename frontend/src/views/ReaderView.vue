@@ -138,7 +138,7 @@ function applyStyles() {
   rendition.themes.register(t.id, {
     ...bookStyles(t),
     'body, p, div, li, blockquote, span, td': { 'font-family': "Literata, Georgia, serif !important" },
-    body: { ...bookStyles(t).body, 'line-height': '1.7 !important', padding: '0 4px !important' },
+    body: { ...bookStyles(t).body, 'line-height': '1.5', padding: '0 4px !important' },
     // Quick margin taps turn pages: never let a double tap zoom the page (iOS).
     html: { 'touch-action': 'manipulation', '-webkit-text-size-adjust': '100%' },
   })

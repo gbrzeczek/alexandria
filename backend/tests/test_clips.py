@@ -521,3 +521,17 @@ def test_back_matter_after_the_article_is_kept() -> None:
     assert "Authors & acknowledgements" in kept and "Written by the team" in kept
     assert "Our mission" not in kept and "company that does things" not in kept
     assert "Privacy" not in kept  # a footer heading never counts
+
+
+def test_clip_css_is_kindle_kfx_safe() -> None:
+    """Keep <pre> at 1em and omit body/p line-height so KFX doesn't rescale prose or spacing."""
+    import re
+
+    rules = {sel.strip(): body for sel, body in re.findall(r"([^{}]+)\{([^{}]+)\}", epub.CSS)}
+    assert "line-height" not in rules["body"]
+    assert "line-height" not in rules["p"]
+    assert not any(
+        "line-height" in body and re.search(r"(^|,)\s*(body|p)\s*(,|$)", sel)
+        for sel, body in rules.items()
+    )
+    assert re.search(r"font-size\s*:\s*1em\b", rules["pre"])

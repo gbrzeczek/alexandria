@@ -13,9 +13,11 @@ from ebooklib import epub
 from .assemble import Article, headings, to_xhtml
 from .images import ImageFile
 
+# Kindle KFX normalizes the font size of the majority of a book's text to 1em (so shrinking <pre>
+# would blow up body prose on code-heavy articles) and honors the reader's Aa line spacing only
+# when body/paragraph line-height is left unset.
 CSS = """\
-body { margin: 0 4%; line-height: 1.4; }
-p, li, dd, dt, blockquote, figcaption, td, th { line-height: 1.4; }
+body { margin: 0 4%; }
 h1, h2, h3, h4 { line-height: 1.25; page-break-after: avoid; }
 h2 { margin: 1.4em 0 .5em; }
 h3, h4 { margin: 1.2em 0 .4em; }
@@ -24,7 +26,7 @@ ul, ol { margin: .5em 0 .6em; padding-left: 1.4em; }
 li { margin: 0 0 .2em; }
 blockquote { margin: .8em 1.5em; font-style: italic; }
 pre { white-space: pre-wrap; overflow-wrap: anywhere; word-wrap: break-word;
-      font-family: monospace; font-size: .75em; line-height: 1.35; tab-size: 4; -moz-tab-size: 4;
+      font-family: monospace; font-size: 1em; line-height: 1.35; tab-size: 4; -moz-tab-size: 4;
       margin: .4em 0 1em; padding: .5em .6em; border-left: 2px solid #ccc; }
 code, kbd, samp { font-family: monospace; font-size: .9em; }
 pre code { font-size: 1em; }
