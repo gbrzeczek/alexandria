@@ -24,7 +24,7 @@ ul, ol { margin: .5em 0 .6em; padding-left: 1.4em; }
 li { margin: 0 0 .2em; }
 blockquote { margin: .8em 1.5em; font-style: italic; }
 pre { white-space: pre-wrap; overflow-wrap: anywhere; word-wrap: break-word;
-      font-family: monospace; font-size: .75em; line-height: 1.35; tab-size: 4; -moz-tab-size: 4;
+      font-family: monospace; font-size: 1em; line-height: 1.35; tab-size: 4; -moz-tab-size: 4;
       margin: .4em 0 1em; padding: .5em .6em; border-left: 2px solid #ccc; }
 code, kbd, samp { font-family: monospace; font-size: .9em; }
 pre code { font-size: 1em; }
