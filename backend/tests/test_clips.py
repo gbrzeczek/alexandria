@@ -473,3 +473,19 @@ def test_clip_jobs_are_listed_with_their_page_title(
     assert listed["title"] == "How SQLite's WAL works"
     payload = json.loads(_jobs(app, "succeeded")[0].payload_json)
     assert payload["site"] == "Example Blog"
+
+
+def test_divs_styled_as_code_become_code_blocks() -> None:
+    """Terminal transcripts made of <div>s (Tailwind ``font-mono whitespace-pre-wrap``)."""
+    doc = page.parse(
+        "<html><body><article><p>Run it, then talk to it like this, for a while:</p>"
+        '<div class="terminal-chat font-mono p-4 whitespace-pre-wrap">'
+        '<div class="m-0">$ go run main.go</div> <div>  indented: <span>You</span>: hi</div>'
+        "</div>"
+        '<div style="font-family: Menlo, monospace">plain   spacing kept</div>'
+        '<div class="font-mono"><pre>already code</pre></div>'
+        "</article></body></html>"
+    )
+    body = page.clean(doc, "https://x.example/")
+    pres = [p.text for p in body.iter("pre")]
+    assert pres == ["$ go run main.go\n  indented: You: hi", "plain   spacing kept", "already code"]

@@ -21,7 +21,7 @@ h3, h4 { margin: 1.3em 0 .5em; }
 p { margin: 0 0 .8em; text-indent: 0; }
 blockquote { margin: 1em 1.5em; font-style: italic; }
 pre { white-space: pre-wrap; overflow-wrap: anywhere; word-wrap: break-word;
-      font-family: monospace; font-size: .8em; line-height: 1.35;
+      font-family: monospace; font-size: .8em; line-height: 1.35; tab-size: 4; -moz-tab-size: 4;
       margin: .4em 0 1em; padding: .5em .6em; border-left: 2px solid #ccc; }
 code, kbd, samp { font-family: monospace; font-size: .9em; }
 pre code { font-size: 1em; }

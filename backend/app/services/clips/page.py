@@ -510,6 +510,38 @@ def _unwrap_noscript(doc: lxml.html.HtmlElement) -> None:
         ns.drop_tree()
 
 
+# A <div> styled as code (Tailwind's ``font-mono``/``whitespace-pre``, or an inline style): a
+# terminal transcript or console output that isn't marked up as <pre>.
+_PRE_CLASS = re.compile(
+    r"(?:^|\s)(?:font-mono|whitespace-pre(?:-wrap|-line)?|terminal|console)(?:\s|$)"
+)
+_PRE_STYLE = re.compile(r"white-space\s*:\s*pre|font-family\s*:[^;]*mono", re.I)
+_LINE_TAGS = {"div", "p", "li", "section"}
+
+
+def _pre_like(doc: lxml.html.HtmlElement) -> None:
+    for el in list(doc.iter("div", "section")):
+        if el.getparent() is None or next(el.iter("pre", "img", "table"), None) is not None:
+            continue
+        if not (
+            _PRE_CLASS.search(el.get("class") or "") or _PRE_STYLE.search(el.get("style") or "")
+        ):
+            continue
+        if any(_PRE_CLASS.search(a.get("class") or "") for a in el.iterancestors()):
+            continue  # the outermost one becomes the block
+        lines = [c for c in el if isinstance(c.tag, str) and c.tag in _LINE_TAGS]
+        if lines:
+            # One child block per line; HTML formatting between them is not content.
+            text = "\n".join(c.text_content().rstrip("\n") for c in lines)
+        else:
+            text = el.text_content().strip("\n")
+        if not text.strip():
+            continue
+        pre = lxml.html.Element("pre")
+        pre.text = text
+        _replace(el, pre)
+
+
 def clean(doc: lxml.html.HtmlElement, page_url: str) -> lxml.html.HtmlElement:
     """Strip scripts, forms, hidden elements and embeds from ``doc``; return its ``<body>``."""
     base = base_url(doc, page_url)
@@ -525,6 +557,7 @@ def clean(doc: lxml.html.HtmlElement, page_url: str) -> lxml.html.HtmlElement:
                 else:
                     parent.text = (parent.text or "") + tail
     _math_to_tex(doc)
+    _pre_like(doc)
     _unwrap_noscript(doc)
     for el in list(doc.iter("iframe", "video", "audio")):
         if el.getparent() is None:
