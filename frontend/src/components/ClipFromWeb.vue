@@ -3,7 +3,6 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { clipsApi, type ClipResult, type Job } from '@/api'
 import { extractUrls, hostOf } from '@/lib/clips'
 import { isActive, useJobsStore } from '@/stores/jobs'
-import { useLibrariesStore } from '@/stores/libraries'
 import InfoTip from './InfoTip.vue'
 
 const props = defineProps<{
@@ -30,7 +29,6 @@ interface Row {
 }
 
 const jobs = useJobsStore()
-const libraries = useLibrariesStore()
 const draft = ref(props.initialUrl ?? '')
 const hint = ref<string | null>(null)
 const rows = ref<Row[]>([])
@@ -135,7 +133,6 @@ watch(
         } else {
           row.state = 'added'
           row.bookId = result?.book_id ?? job.book_id
-          libraries.adjustCount(props.libraryId, 1)
           if (row.bookId !== null) emit('clipped', row.bookId)
         }
       } catch {

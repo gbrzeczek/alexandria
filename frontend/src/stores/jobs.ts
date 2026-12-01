@@ -12,6 +12,9 @@ const ACTIVE_POLL = 2500
 const IDLE_POLL = 15000
 const HIDDEN_POLL = 30000
 
+/** Jobs that add a new book when they succeed. */
+const ADDS_BOOKS: ReadonlySet<string> = new Set(['clip', 'fetch'])
+
 function bookStatusFor(job: Job): ConversionStatus | null {
   if (job.type !== 'convert') return null
   if (job.status === 'queued') return 'queued'
@@ -30,6 +33,8 @@ export const useJobsStore = defineStore('jobs', () => {
   const error = ref<string | null>(null)
   const details = shallowRef(new Map<number, JobDetail>())
   const watchers = ref(0)
+  /** Bumped when a background job adds a book, so lists that show books reload. */
+  const booksAdded = ref(0)
 
   let timer: ReturnType<typeof setTimeout> | undefined
   let inflight: Promise<void> | null = null
@@ -51,6 +56,7 @@ export const useJobsStore = defineStore('jobs', () => {
   function syncBooks(jobs: Job[]) {
     const books = useBooksStore()
     const finished: number[] = []
+    let added = 0
     const byStatus = new Map<ConversionStatus, number[]>()
     for (const job of jobs) {
       const before = previous.get(job.id)
@@ -64,6 +70,7 @@ export const useJobsStore = defineStore('jobs', () => {
       } else if (before && ACTIVE.has(before)) {
         // Any finished job may have changed what we show: status, metadata, cover, EPUB size.
         finished.push(...job.book_ids)
+        if (ADDS_BOOKS.has(job.type) && job.status === 'succeeded') added++
       }
     }
     for (const [status, ids] of byStatus) books.patchLocal(ids, { conversion_status: status })
@@ -77,6 +84,7 @@ export const useJobsStore = defineStore('jobs', () => {
     }
     previous.clear()
     for (const job of jobs) previous.set(job.id, job.status)
+    if (added) booksAdded.value++
   }
 
   async function refresh(): Promise<void> {
@@ -165,6 +173,8 @@ export const useJobsStore = defineStore('jobs', () => {
   function upsert(job: Job) {
     const list = items.value.filter((j) => j.id !== job.id)
     items.value = [job, ...list]
+    // Known as active now, so its end is noticed even if it finishes before the next poll.
+    if (isActive(job) && !previous.has(job.id)) previous.set(job.id, job.status)
     if (isActive(job)) active.value = list.filter(isActive).length + 1
   }
 
@@ -188,6 +198,7 @@ export const useJobsStore = defineStore('jobs', () => {
     loaded,
     error,
     details,
+    booksAdded,
     byId,
     running,
     queued,

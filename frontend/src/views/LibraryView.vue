@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onActivated, onMounted, ref, watch } from 'vue'
+import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import type { Book, BookQuery } from '@/api'
 import AddBooksDialog from '@/components/AddBooksDialog.vue'
@@ -276,9 +276,36 @@ function onDrop(e: DragEvent) {
   if (files.length) openAdd(files)
 }
 
+// Books added in the background (a clip or a download started elsewhere) reload the grid; while
+// a book is open this view is kept alive but hidden, so it reloads when shown again.
+let shown = true
+let stale = false
+watch(
+  () => jobs.booksAdded,
+  () => {
+    libraries.refresh().catch(() => {})
+    if (shown) onBookAdded()
+    else stale = true
+  },
+)
+// Back in the installed app after a while: the server may have more than we show.
+let hiddenAt = 0
+function onVisibility() {
+  if (document.hidden) hiddenAt = Date.now()
+  else if (shown && hiddenAt && Date.now() - hiddenAt > 30_000) onBookAdded()
+}
+onMounted(() => document.addEventListener('visibilitychange', onVisibility))
+onBeforeUnmount(() => document.removeEventListener('visibilitychange', onVisibility))
+
 onActivated(() => {
+  shown = true
   if (library.value) libraries.activeSlug = library.value.slug
+  if (stale) {
+    stale = false
+    onBookAdded()
+  }
 })
+onDeactivated(() => (shown = false))
 </script>
 
 <template>
