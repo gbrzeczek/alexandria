@@ -17,6 +17,7 @@ from app.services.job_base import JobError
 from app.services.metadata.http import FetchError, PoliteClient, ProviderUnavailable
 from app.services.sanitizer import decode_text
 
+from .images import drop_decorative
 from .urls import host_label
 
 PROVIDER = "web"
@@ -587,4 +588,5 @@ def clean(doc: lxml.html.HtmlElement, page_url: str) -> lxml.html.HtmlElement:
     body = doc.find(".//body")
     if body is None:
         body = doc
+    drop_decorative(body, base)
     return body

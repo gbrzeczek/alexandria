@@ -14,7 +14,7 @@ import lxml.html
 from lxml import etree
 
 from .blocks import Block
-from .images import ImageFile, best_url
+from .images import ImageFile, best_url, is_decorative
 
 ALLOWED = frozenset(
     {
@@ -199,10 +199,7 @@ def _code_blocks(root: lxml.html.HtmlElement) -> None:
 def _images(root: lxml.html.HtmlElement, base: str, article: Article) -> None:
     for img in list(root.iter("img")):
         url = best_url(img, base)
-        w, h = (img.get("width") or "").strip(), (img.get("height") or "").strip()
-        if w.isdigit() and h.isdigit() and int(w) <= 2 and int(h) <= 2:
-            url = None  # a tracking pixel, declared as such
-        if url is None:
+        if url is None or is_decorative(img, url):
             img.drop_tree()
             continue
         img.set("data-alx-url", url)

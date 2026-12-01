@@ -535,3 +535,60 @@ def test_clip_css_is_kindle_kfx_safe() -> None:
         for sel, body in rules.items()
     )
     assert re.search(r"font-size\s*:\s*1em\b", rules["pre"])
+
+
+def test_inline_link_icons_and_favicons_are_dropped_while_content_images_stay() -> None:
+    doc = page.parse(
+        "<html><body><article>"
+        # Manus-style favicon inside a text-bearing link with a 1em span wrapper.
+        '<p>Due to the <a href="https://en.wikipedia.org/wiki/Autoregressive_model">'
+        '<span class="relative me-1 inline-block size-[1em] align-[-2px]">'
+        '<img src="https://api.manus.im/api/website_tool/fetch_website_favicon?host=en.wikipedia.org"'
+        ' alt="" class="size-full"/></span>autoregressive</a> nature, and '
+        # Generic non-favicon icon inside a text-bearing link.
+        '<a href="https://docs.example.com"><img src="/assets/badge.png" alt=""/>docs</a>.</p>'
+        # Favicon / emoji / small CSS- or HTML-sized icons sitting outside <a>.
+        '<p><img src="https://www.google.com/s2/favicons?domain=example.com&amp;sz=128" alt=""/> '
+        '<img src="/favicon-32x32.png" alt=""/> '
+        '<img src="/smile.png" class="wp-smiley" alt=":)"/> '
+        '<img src="/retina-icon.png" width="16" height="16" alt=""/> '
+        '<img src="/css-icon.png" style="width: 1em; height: 1em" alt=""/> '
+        '<span class="inline-block w-4 h-4"><img src="/tw-icon.png" alt=""/></span> '
+        "Keep this sentence intact.</p>"
+        # Lightbox link (only an sr-only label besides the image) must survive.
+        '<p><a href="/full.png"><img src="/diagram.png" alt="Architecture"/>'
+        '<span class="sr-only">Open full size</span></a></p>'
+        # Linked <figure> survives, while an inline link icon inside <figcaption> is dropped.
+        '<figure><a href="/fig.png"><img src="/fig-thumb.png" alt="Fig"/>'
+        'Click to enlarge</a><figcaption>Source: <a href="https://example.org">'
+        '<img src="/assets/cap-icon.png" alt=""/>Example</a></figcaption></figure>'
+        '<p><a href="/big.png"><img src="/big-thumb.png" width="600" height="400" alt="Big"/>'
+        "Enlarge</a></p>"
+        # Real images whose path mentions "favicons", wide thin diagrams, and responsive Tailwind.
+        '<p><img src="/posts/favicons/architecture.png" alt="How favicons work"/></p>'
+        '<p><img src="/banner.png" width="600" height="30" alt="Timeline"/></p>'
+        '<p><img src="/resp.png" class="size-4 md:size-64" alt="Responsive"/></p>'
+        "</article></body></html>"
+    )
+    body = page.clean(doc, "https://site.example/post")
+    found = blocks.segment(body)
+    for b in found:
+        b.candidate = True
+    art = assemble.build(
+        found, base="https://site.example/post", page_url="https://site.example/post", title=None
+    )
+
+    assert art.image_urls == [
+        "https://site.example/diagram.png",
+        "https://site.example/fig-thumb.png",
+        "https://site.example/big-thumb.png",
+        "https://site.example/posts/favicons/architecture.png",
+        "https://site.example/banner.png",
+        "https://site.example/resp.png",
+    ]
+    xhtml = assemble.to_xhtml(art.root)
+    assert (
+        '<a href="https://en.wikipedia.org/wiki/Autoregressive_model">autoregressive</a>' in xhtml
+    )
+    assert '<a href="https://docs.example.com">docs</a>' in xhtml
+    assert "Keep this sentence intact." in xhtml

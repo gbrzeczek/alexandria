@@ -34,6 +34,29 @@ _LAZY_SRC = (
 )
 _UNREADABLE = {"image/jxl", "image/svg+xml", "image/heic", "image/heif"}
 _SRCSET_ITEM = re.compile(r"\s*([^\s,][^\s]*?)(?:\s+(\d+(?:\.\d+)?)([wx]))?\s*(?:,|$)")
+_WS = re.compile(r"\s+")
+_FAVICON_NAME = re.compile(r"(?:^|[._-])(?:favicons?|apple-touch-icon)(?:$|[._-])", re.I)
+_FAVICON_SERVICE = re.compile(
+    r"(?:google\.com/s2/favicons|gstatic\.com/faviconV2|"
+    r"icons\.duckduckgo\.com/ip[23]/|faviconkit\.com/|icon\.horse/icon/)",
+    re.I,
+)
+_ICON_CLASS = re.compile(
+    r"(?:^|\s)(?:favicon|site-icon|link-icon|external-icon|external-link-icon|"
+    r"wp-smiley|emoji|twemoji|inline-icon)(?:\s|$)",
+    re.I,
+)
+_BLOCK_IN_LINK = frozenset(
+    {"div", "p", "figure", "h1", "h2", "h3", "h4", "h5", "h6", "table", "ul", "ol", "blockquote"}
+)
+_HTML_PX = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*(?:px)?\s*$", re.I)
+_CSS_LEN = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*(px|em|rem|pt|ex)?\s*$", re.I)
+_STYLE_DIM = re.compile(r"(?:^|;)\s*(width|height)\s*:\s*([^;!]+)", re.I)
+_TW_RESPONSIVE_DIM = re.compile(r"(?:^|\s)[a-z0-9-]+:(?:w|h|size)-")
+_TW_DIM = re.compile(
+    r"(?:^|\s)(w|h|size)-(?:(\d+(?:\.\d+)?)|\[(\d+(?:\.\d+)?)(px|em|rem|pt|ex)\])(?=\s|$)"
+)
+_UNIT_PX = {"px": 1.0, "em": 16.0, "rem": 16.0, "pt": 4.0 / 3.0, "ex": 8.0}
 
 
 class ImageError(Exception):
@@ -93,6 +116,145 @@ def best_url(img: lxml.html.HtmlElement, base: str) -> str | None:
         if urlsplit(full).scheme in ("http", "https"):
             return full
     return None
+
+
+def _is_favicon_url(url: str) -> bool:
+    if url.startswith("data:"):
+        return False
+    parts = urlsplit(url)
+    if _FAVICON_SERVICE.search(f"{parts.netloc}{parts.path}"):
+        return True
+    name = parts.path.rstrip("/").rsplit("/", 1)[-1]
+    return bool(_FAVICON_NAME.search(name))
+
+
+def _html_px(value: str | None) -> float | None:
+    if not value:
+        return None
+    m = _HTML_PX.match(value)
+    return float(m.group(1)) if m else None
+
+
+def _css_px(value: str) -> float | None:
+    m = _CSS_LEN.match(value)
+    if not m:
+        return None
+    num = float(m.group(1))
+    unit = (m.group(2) or "").lower()
+    if not unit:
+        return 0.0 if num == 0 else None
+    return num * _UNIT_PX[unit]
+
+
+def _style_dims(style: str) -> tuple[float | None, float | None]:
+    w = h = None
+    for m in _STYLE_DIM.finditer(style):
+        px = _css_px(m.group(2))
+        if px is None:
+            continue
+        if m.group(1).lower() == "width":
+            w = px
+        else:
+            h = px
+    return w, h
+
+
+def _tw_dims(classes: str) -> tuple[float | None, float | None]:
+    if not classes or _TW_RESPONSIVE_DIM.search(classes):
+        return None, None
+    w = h = None
+    for m in _TW_DIM.finditer(classes):
+        prop, scale, arb, unit = m.groups()
+        px = float(scale) * 4.0 if scale is not None else float(arb) * _UNIT_PX[unit.lower()]
+        if prop in ("w", "size"):
+            w = px
+        if prop in ("h", "size"):
+            h = px
+    return w, h
+
+
+def _el_dims(el: lxml.html.HtmlElement, *, html_attrs: bool) -> tuple[float | None, float | None]:
+    w = _html_px(el.get("width")) if html_attrs else None
+    h = _html_px(el.get("height")) if html_attrs else None
+    tw, th = _tw_dims(el.get("class") or "")
+    sw, sh = _style_dims(el.get("style") or "")
+    return (
+        sw if sw is not None else (tw if tw is not None else w),
+        sh if sh is not None else (th if th is not None else h),
+    )
+
+
+def _is_small_dims(w: float | None, h: float | None) -> bool:
+    if (w is not None and w <= 2) or (h is not None and h <= 2):
+        return True
+    return w is not None and h is not None and w < MIN_SIDE and h < MIN_SIDE
+
+
+def _inline_wrapper(img: lxml.html.HtmlElement) -> lxml.html.HtmlElement | None:
+    parent = img.getparent()
+    if (
+        parent is not None
+        and isinstance(parent.tag, str)
+        and parent.tag.lower() == "span"
+        and not _WS.sub(" ", parent.text_content()).strip()
+    ):
+        return parent
+    return None
+
+
+def _in_figure(img: lxml.html.HtmlElement) -> bool:
+    for anc in img.iterancestors():
+        if not isinstance(anc.tag, str):
+            continue
+        tag = anc.tag.lower()
+        if tag == "figcaption":
+            return False
+        if tag == "figure":
+            return True
+    return False
+
+
+def _in_text_link(img: lxml.html.HtmlElement, w: float | None, h: float | None) -> bool:
+    if (w is not None and w >= 100) or (h is not None and h >= 100) or _in_figure(img):
+        return False
+    for anc in img.iterancestors():
+        if not isinstance(anc.tag, str):
+            continue
+        if anc.tag.lower() == "a":
+            if not _WS.sub(" ", anc.text_content()).strip():
+                return False
+            return not any(
+                isinstance(d.tag, str) and d.tag.lower() in _BLOCK_IN_LINK
+                for d in anc.iterdescendants()
+            )
+    return False
+
+
+def is_decorative(img: lxml.html.HtmlElement, url: str | None = None) -> bool:
+    """True for tracking pixels, favicons, tiny icons and inline icons inside text links."""
+    if url and _is_favicon_url(url):
+        return True
+    wrapper = _inline_wrapper(img)
+    for el in (img, wrapper):
+        if el is not None and _ICON_CLASS.search(el.get("class") or ""):
+            return True
+    w, h = _el_dims(img, html_attrs=True)
+    if wrapper is not None:
+        pw, ph = _el_dims(wrapper, html_attrs=False)
+        w = w if w is not None else pw
+        h = h if h is not None else ph
+    if _is_small_dims(w, h):
+        return True
+    return _in_text_link(img, w, h)
+
+
+def drop_decorative(root: lxml.html.HtmlElement, base: str) -> None:
+    """Remove decorative inline/link icons and tracking pixels while keeping surrounding text."""
+    for img in list(root.iter("img")):
+        if img.getparent() is None:
+            continue
+        if is_decorative(img, best_url(img, base)):
+            img.drop_tree()
 
 
 def _decode_data_url(url: str) -> bytes:
