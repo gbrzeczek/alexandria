@@ -349,6 +349,59 @@ def mark_candidate(body: lxml.html.HtmlElement, blocks: list[Block]) -> None:
         b.candidate = True
 
     _add_referenced(blocks)
+    _add_back_matter(blocks)
+
+
+# Sections that end an article but often sit outside its container: kept when they follow it.
+BACK_MATTER = re.compile(
+    r"^(?:authors?\s*(?:&|and)\s*)?acknowledge?ments?$|^acknowledge?ments?$|^credits$|"
+    r"^about the authors?$|^footnotes$|^(?:end)?notes$|^references$|^bibliography$|"
+    r"^sources$|^further reading$|^citations?$|^podziękowania$|^przypisy$|^bibliografia$",
+    re.I,
+)
+_LEVEL = {"h1": 1, "h2": 2, "h3": 3, "h4": 4, "h5": 5, "h6": 6}
+
+
+def _in_site_chrome(el: lxml.html.HtmlElement) -> bool:
+    return any(_tag(a) in ("footer", "nav", "aside") for a in [el, *el.iterancestors()])
+
+
+def _add_back_matter(blocks: list[Block]) -> None:
+    """Acknowledgements, references and the like right after the article belong to it."""
+    kept = [b.id for b in blocks if b.candidate]
+    if not kept:
+        return
+    i = max(kept) + 1
+    gap = 0
+    while i < len(blocks) and gap <= 2:
+        b = blocks[i]
+        if b.kind in _LEVEL and BACK_MATTER.match(b.text.strip(" :")) and not _in_site_chrome(b.el):
+            level = _LEVEL[b.kind]
+            b.candidate = True
+            i += 1
+            while i < len(blocks):
+                nxt = blocks[i]
+                if nxt.kind in _LEVEL and (
+                    _LEVEL[nxt.kind] <= level or not BACK_MATTER.match(nxt.text.strip(" :"))
+                ):
+                    break  # the next section, or a footer heading that only looks nested
+                if _in_site_chrome(nxt.el):
+                    break
+                if (
+                    nxt.link_density > 0.5
+                    and nxt.chars < 300
+                    and not NOTES.search(_classes(nxt.el))
+                ):
+                    break
+                nxt.candidate = True
+                i += 1
+            gap = 0
+            continue
+        if b.candidate:
+            gap = 0
+        else:
+            gap += 1
+        i += 1
 
 
 def _ids_in(el: lxml.html.HtmlElement) -> set[str]:

@@ -397,7 +397,6 @@ _JUNK_CLASS = re.compile(
     r"screen-reader-text|screenreader-only)(?:\s|$)",
     re.I,
 )
-_HIDDEN_STYLE = re.compile(r"display\s*:\s*none|visibility\s*:\s*hidden", re.I)
 _VIDEO_HOSTS = ("youtube.com", "youtube-nocookie.com", "youtu.be", "vimeo.com", "dailymotion.com")
 
 
@@ -574,11 +573,9 @@ def clean(doc: lxml.html.HtmlElement, page_url: str) -> lxml.html.HtmlElement:
         if tag in _DROP or ":" in tag:  # namespaced widgets: fb:like, g:plusone, …
             el.drop_tree()
             continue
-        if (
-            el.get("hidden") is not None
-            or _HIDDEN_STYLE.search(el.get("style") or "")
-            or _JUNK_CLASS.search(el.get("class") or "")
-        ):
+        # An inline ``visibility:hidden``/``display:none`` is not a reason: pages ship content
+        # hidden for scroll-in animations and collapsed accordions, and scripts reveal it.
+        if el.get("hidden") is not None or _JUNK_CLASS.search(el.get("class") or ""):
             el.drop_tree()
             continue
         # aria-hidden marks decoration (icons, "¶" anchors, visual duplicates); images stay.

@@ -489,3 +489,35 @@ def test_divs_styled_as_code_become_code_blocks() -> None:
     body = page.clean(doc, "https://x.example/")
     pres = [p.text for p in body.iter("pre")]
     assert pres == ["$ go run main.go\n  indented: You: hi", "plain   spacing kept", "already code"]
+
+
+def test_content_hidden_for_animations_is_kept_and_hidden_elements_are_not() -> None:
+    doc = page.parse(
+        "<html><body><article>"
+        '<div style="visibility:hidden"><p>Revealed on scroll, still part of the article.</p></div>'
+        '<div style="display: none"><p>A collapsed accordion panel.</p></div>'
+        "<p hidden>A hidden template.</p>"
+        "</article></body></html>"
+    )
+    text = page.clean(doc, "https://x.example/").text_content()
+    assert "Revealed on scroll" in text and "collapsed accordion" in text
+    assert "hidden template" not in text
+
+
+def test_back_matter_after_the_article_is_kept() -> None:
+    para = "<p>{}: a paragraph with enough words, commas, and length to count as article text.</p>"
+    doc = page.parse(
+        "<html><body><main><article>" + "".join(para.format(i) for i in range(6)) + "</article>"
+        '<section class="theme-slate"><h2>Authors &amp; acknowledgements</h2>'
+        "<h3>Acknowledgements</h3><p>Written by the team, with thanks to everyone.</p>"
+        "<h3>Our mission</h3><p>We are a company that does things.</p></section></main>"
+        "<footer><h3>References</h3><ul><li><a href='/a'>Privacy</a></li></ul></footer>"
+        "</body></html>"
+    )
+    body = page.clean(doc, "https://x.example/")
+    found = blocks.segment(body)
+    blocks.mark_candidate(body, found)
+    kept = " | ".join(b.text for b in found if b.candidate)
+    assert "Authors & acknowledgements" in kept and "Written by the team" in kept
+    assert "Our mission" not in kept and "company that does things" not in kept
+    assert "Privacy" not in kept  # a footer heading never counts
