@@ -333,11 +333,23 @@ export interface KindleSettings {
   size_limit_mb: number
 }
 
+/** Web clips (SPEC §3.11). */
+export interface ClipsSettings {
+  /** Where links shared to the app go (null: the first library). */
+  library_id: number | null
+  folder_id: number | null
+  /** Let the text model choose the article's blocks. */
+  ai_select: boolean
+  /** The share page clips at once. */
+  auto_submit: boolean
+}
+
 export interface AppSettings {
   ai: Record<AIKind, AIProfile>
   metadata: MetadataSettings
   smtp: SMTPSettings
   kindle: KindleSettings
+  clips: ClipsSettings
 }
 
 /** Omit a field to keep it; `null` or `''` clears it. */
@@ -362,6 +374,7 @@ export interface SettingsPatch {
   metadata?: Partial<Omit<MetadataSettings, 'providers'>> & { providers?: Partial<Record<ProviderName, boolean>> }
   smtp?: SMTPSettingsPatch
   kindle?: Partial<KindleSettings>
+  clips?: Partial<ClipsSettings>
 }
 
 // --- Kindle & delivery ----------------------------------------------------------------------
@@ -547,7 +560,8 @@ export interface FetchResult {
 
 export interface ClipRequest {
   url: string
-  library_id: number
+  /** Omitted: Settings › Web clips, else the first library. */
+  library_id?: number | null
   folder_id?: number | null
   /** Clip again even though the library already holds this article. */
   again?: boolean
@@ -558,6 +572,8 @@ export interface ClipResponse {
   status: 'queued' | 'exists' | 'in_progress'
   job: JobDetail | null
   book_id: number | null
+  library_id: number
+  folder_id: number | null
 }
 
 /** `result` of a finished `clip` job (`JobDetail.result` is typed for `enrich`). */
@@ -567,6 +583,7 @@ export interface ClipResult {
   existing_book_id?: number | null
   url: string
   title?: string
+  selected_by?: 'ai' | 'readability'
   images_kept?: number
   images_failed?: number
 }

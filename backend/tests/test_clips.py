@@ -204,7 +204,13 @@ def test_repeat_clips_are_recognised(app: FastAPI, client: TestClient, api: Api)
     book_id = job_of(client, first)["result"]["book_id"]
     again = clip(client, "HTTPS://Blog.Example.com/posts/wal#top", lib["id"])
     assert again.status_code == 200
-    assert again.json() == {"status": "exists", "book_id": book_id, "job": None}
+    assert again.json() == {
+        "status": "exists",
+        "book_id": book_id,
+        "job": None,
+        "library_id": lib["id"],
+        "folder_id": None,
+    }
 
     # Another library is separate, and "again" clips anyway (a new book).
     other = api.library("Other")

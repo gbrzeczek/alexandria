@@ -481,11 +481,24 @@ class KindleSettingsOut(BaseModel):
     size_limit_mb: float = 20.0
 
 
+class ClipsSettingsOut(BaseModel):
+    """Web clips (SPEC §3.11): where shared links go, and how the article is chosen."""
+
+    # Destination for links shared to the app (the Add books dialog picks its own).
+    library_id: int | None = None
+    folder_id: int | None = None
+    # Let the Text AI profile choose the article's blocks (readability without one).
+    ai_select: bool = True
+    # The share page clips at once instead of waiting for "Clip".
+    auto_submit: bool = True
+
+
 class SettingsOut(BaseModel):
     ai: AISettingsOut
     metadata: MetadataSettingsOut
     smtp: SMTPSettingsOut = SMTPSettingsOut()
     kindle: KindleSettingsOut = KindleSettingsOut()
+    clips: ClipsSettingsOut = ClipsSettingsOut()
 
 
 class AIProfilePatch(BaseModel):
@@ -545,11 +558,21 @@ class KindleSettingsPatch(BaseModel):
     size_limit_mb: float | None = Field(default=None, ge=1, le=200)
 
 
+class ClipsSettingsPatch(BaseModel):
+    """Omit a field to keep it; ``library_id``/``folder_id`` ``null`` clears it."""
+
+    library_id: int | None = None
+    folder_id: int | None = None
+    ai_select: bool | None = None
+    auto_submit: bool | None = None
+
+
 class SettingsPatch(BaseModel):
     ai: AISettingsPatch | None = None
     metadata: MetadataSettingsPatch | None = None
     smtp: SMTPSettingsPatch | None = None
     kindle: KindleSettingsPatch | None = None
+    clips: ClipsSettingsPatch | None = None
 
 
 class ConnectionTestOut(BaseModel):
@@ -677,7 +700,8 @@ class DiscoverFetchRequest(BaseModel):
 
 class ClipRequest(BaseModel):
     url: str = Field(max_length=4096)
-    library_id: int
+    # Omitted (a shared link): the Web clips setting, else the first library.
+    library_id: int | None = None
     folder_id: int | None = None
     # Clip again even though the library already holds this article.
     again: bool = False
@@ -689,3 +713,6 @@ class ClipResponse(BaseModel):
     status: Literal["queued", "exists", "in_progress"]
     job: JobDetail | None = None
     book_id: int | None = None
+    # Where the clip goes (useful when the request named no library).
+    library_id: int
+    folder_id: int | None = None

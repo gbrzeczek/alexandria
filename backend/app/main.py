@@ -104,7 +104,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.fetch_handler = FetchHandler(db, storage, settings, app.state.metadata_http, worker)
     fetch_worker.register(FETCH, app.state.fetch_handler)
     app.state.clip_handler = clips.ClipHandler(
-        db, storage, settings, app.state.metadata_http, worker
+        db,
+        storage,
+        settings,
+        app.state.metadata_http,
+        worker,
+        box,
+        default_factory(settings.ai_request_timeout_seconds),
     )
     fetch_worker.register(clips.CLIP, app.state.clip_handler)
     assert set(discover.JOB_TYPES) | set(clips.JOB_TYPES) == set(fetch_worker.handlers)

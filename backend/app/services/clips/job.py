@@ -7,21 +7,24 @@ from datetime import date
 from sqlalchemy import update
 
 from app.core.config import Settings
+from app.core.crypto import SecretBox
 from app.core.db import Database
 from app.models import Book, Job, Library
 from app.schemas import EnrichRequest, JobStatus
 from app.services import books as book_service
 from app.services import covers
 from app.services import folders as folder_service
+from app.services import settings as settings_service
+from app.services.converter.llm import LLMFactory, TokenBudget
 from app.services.errors import Invalid, NotFound
 from app.services.job_base import JobContext, JobError
-from app.services.metadata.fields import Metadata, join_authors, parse_year
+from app.services.metadata.fields import Metadata, apply_auto, join_authors, parse_year
 from app.services.metadata.http import FetchError, PoliteClient
 from app.services.sanitizer import SanitizeError, guess_language, sanitize_epub
 from app.services.storage import Storage
 from app.services.worker import Worker
 
-from . import assemble, blocks, cover, epub, images, page
+from . import ai_select, assemble, blocks, cover, epub, images, page
 from .urls import host_label, normalize_url
 
 CLIP = "clip"
@@ -43,11 +46,15 @@ class ClipHandler:
         settings: Settings,
         http: PoliteClient,
         main_worker: Worker,
+        box: SecretBox,
+        llm_factory: LLMFactory,
     ) -> None:
         self.db = db
         self.storage = storage
         self.settings = settings
         self.http = http
+        self.box = box
+        self.llm_factory = llm_factory
         # Conversion and metadata jobs of the new book run in the main lane.
         self.main_worker = main_worker
 
@@ -104,12 +111,33 @@ class ClipHandler:
         body = page.clean(doc, fetched.url)
         found = blocks.segment(body)
         blocks.mark_candidate(body, found)
-        kept = [b for b in found if b.candidate]
         ctx.log(
             "article",
-            f"{len(found)} blocks on the page, {len(kept)} kept by readability "
-            f"({blocks.kept_text(found):,} characters)",
+            f"{len(found)} blocks on the page, {sum(b.candidate for b in found)} kept by "
+            f"readability ({blocks.kept_text(found):,} characters)",
         )
+        ctx.check()
+        chosen = self._ai_select(ctx, found, meta, title, fetched.url)
+        selected_by = "readability"
+        if chosen is not None:
+            selected_by = "ai"
+            for b in found:
+                b.candidate = b.id in chosen.keep
+        kept = [b for b in found if b.candidate]
+        # The page's own metadata first; the model only fills what the page left out.
+        ai_meta = Metadata()
+        if chosen is not None:
+            if not meta.title and chosen.title:
+                title = meta.title = ai_meta.title = chosen.title
+                self._set_payload(ctx, title=title)
+            if not meta.authors and chosen.authors:
+                meta.authors = chosen.authors
+                ai_meta.author = join_authors(chosen.authors)
+            if not meta.published and chosen.published:
+                meta.published = chosen.published
+                ai_meta.published_year = parse_year(chosen.published[:4])
+            if not meta.language and chosen.language:
+                meta.language = ai_meta.language = chosen.language
         article = assemble.build(found, base=base, page_url=fetched.url, title=meta.title)
         if assemble.text_length(article) < MIN_TEXT:
             raise JobError(
@@ -174,16 +202,25 @@ class ClipHandler:
 
         ctx.check()
         ctx.progress(0.85, "Making the cover")
-        new_cover, cover_source = self._cover(ctx, meta.lead_image, image_files, title, meta)
+        picked = None
+        if chosen is not None and chosen.lead_image is not None:
+            picked = self._block_image(found[chosen.lead_image], base, files)
+        new_cover, cover_source = self._cover(
+            ctx, meta.lead_image, picked, image_files, title, meta
+        )
 
         ctx.progress(0.9, "Adding to the library")
         with clean.open("rb") as f:
             staged = self.storage.stage(f, self.settings.max_upload_bytes)
         seed_meta = Metadata(
-            title=title,
-            author=join_authors(authors),
-            language=info.language,
-            published_year=parse_year(meta.published[:4]) if meta.published else None,
+            title=None if ai_meta.title else title,
+            author=None if ai_meta.author else join_authors(authors),
+            language=None if ai_meta.language else info.language,
+            published_year=(
+                parse_year(meta.published[:4])
+                if meta.published and not ai_meta.published_year
+                else None
+            ),
             publisher=meta.site_name,
             description=meta.description,
         )
@@ -214,6 +251,13 @@ class ClipHandler:
                 raise JobError(result.reason or "The clip could not be added")
             book_id = result.book.id if result.book else result.existing_book_id
             book = s.get(Book, book_id)
+            if book is not None and result.status == "added":
+                # What only the model knew ranks as ``ai``, below anything the page declared.
+                if not seed_meta.language and not ai_meta.language:
+                    ai_meta.language = info.language  # detected from the text
+                if not seed_meta.title and not ai_meta.title:
+                    ai_meta.title = title
+                apply_auto(book, ai_meta, "ai")
             if (
                 book is not None
                 and result.status == "added"
@@ -236,13 +280,60 @@ class ClipHandler:
             existing_book_id=result.existing_book_id,
             url=ref_url,
             title=title,
-            selected_by="readability",
+            selected_by=selected_by,
+            tokens=chosen.tokens if chosen is not None else 0,
             blocks_total=len(found),
             blocks_kept=len(kept),
             images_kept=placed,
             images_failed=failed,
         )
         ctx.log("library", f"Added as book #{book_id}")
+
+    def _ai_select(
+        self,
+        ctx: JobContext,
+        found: list[blocks.Block],
+        meta: page.PageMeta,
+        title: str,
+        url: str,
+    ) -> ai_select.Selection | None:
+        """The model's choice of blocks, or ``None`` to keep readability's (logged why)."""
+        with self.db.sessionmaker() as s:
+            prefs = settings_service.clips_settings(s)
+            profile = settings_service.ai_profile(s, self.box, "text") if prefs.ai_select else None
+        if not prefs.ai_select:
+            return None
+        if profile is None:
+            ctx.log("ai", "No Text AI profile; readability chose the article")
+            return None
+        ctx.progress(0.2, "Choosing the article (AI)")
+        try:
+            chosen = ai_select.choose(
+                self.llm_factory(profile),
+                TokenBudget(self.settings.clip_ai_max_tokens),
+                found,
+                title=meta.title or title,
+                site=meta.site_name,
+                url=url,
+                max_input_tokens=self.settings.clip_ai_max_input_tokens,
+                log=lambda m: ctx.log("ai", m),
+            )
+        except ai_select.Unusable as exc:
+            ctx.log("ai", f"Not using the AI's choice ({exc}); readability chose the article")
+            return None
+        ctx.log("ai", f"The AI kept {len(chosen.keep)} blocks ({chosen.tokens:,} tokens)")
+        return chosen
+
+    @staticmethod
+    def _block_image(
+        block: blocks.Block, base: str, files: dict[str, images.ImageFile | str]
+    ) -> images.ImageFile | None:
+        """The downloaded image in ``block``, the one the model picked as the lead image."""
+        for img in block.el.iter("img"):
+            got = files.get(images.best_url(img, base) or "")
+            if isinstance(got, images.ImageFile):
+                return got
+        return None
 
     def _existing(self, library_id: int, ref_url: str) -> int | None:
         from . import existing_book
@@ -261,10 +352,12 @@ class ClipHandler:
         self,
         ctx: JobContext,
         lead: str | None,
+        picked: images.ImageFile | None,
         files: list[images.ImageFile],
         title: str,
         meta: page.PageMeta,
     ) -> tuple[covers.NormalizedCover | None, str]:
+        """The page's lead image, else the one the AI picked, else the first wide one."""
         picture: bytes | None = None
         if lead and lead.startswith(("http://", "https://")):
             try:
@@ -273,6 +366,8 @@ class ClipHandler:
                 )
             except FetchError as exc:
                 ctx.log("cover", f"No lead image: {exc}")
+        if picture is None and picked is not None:
+            picture = picked.data
         if picture is None:
             wide = [f for f in files if f.width >= 600]
             picture = wide[0].data if wide else None

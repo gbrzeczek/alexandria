@@ -13,13 +13,16 @@ def clip(
     req: ClipRequest, session: SessionDep, request: Request, response: Response
 ) -> ClipResponse:
     lane = request.app.state.fetch_worker
-    job, book_id, running = service.enqueue_clip(session, lane, req)
+    job, book_id, running, (library_id, folder_id) = service.enqueue_clip(session, lane, req)
+    where = {"library_id": library_id, "folder_id": folder_id}
     if job is None:
         response.status_code = status.HTTP_200_OK
         if book_id is not None:
-            return ClipResponse(status="exists", book_id=book_id)
+            return ClipResponse(status="exists", book_id=book_id, **where)
         assert running is not None
-        return ClipResponse(status="in_progress", job=job_service.detail(session, running.id))
+        return ClipResponse(
+            status="in_progress", job=job_service.detail(session, running.id), **where
+        )
     session.commit()
     lane.wake()
-    return ClipResponse(status="queued", job=job_service.detail(session, job.id))
+    return ClipResponse(status="queued", job=job_service.detail(session, job.id), **where)

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { clipsApi, type ClipResult, type Job } from '@/api'
 import { extractUrls, hostOf } from '@/lib/clips'
 import { isActive, useJobsStore } from '@/stores/jobs'
@@ -12,6 +12,8 @@ const props = defineProps<{
   libraryName: string
   /** Prefilled link (the share target). */
   initialUrl?: string | null
+  /** Clip the prefilled link at once. */
+  autoSubmit?: boolean
 }>()
 const emit = defineEmits<{
   clipped: [bookId: number]
@@ -157,6 +159,9 @@ watch(
   { immediate: true },
 )
 onBeforeUnmount(() => release?.())
+onMounted(() => {
+  if (props.autoSubmit && props.initialUrl) submit()
+})
 </script>
 
 <template>

@@ -8,6 +8,7 @@ import {
   type AIProfilePatch,
   type AITestRequest,
   type AppSettings,
+  type ClipsSettings,
   type ConnectionTestResult,
   type MetadataSettings,
   type ProviderName,
@@ -23,6 +24,8 @@ import { sourceStatus } from '@/lib/discover'
 import { formatBytes, formatRelative, plural } from '@/lib/format'
 import NavToggle from '@/components/NavToggle.vue'
 import { useAuthStore } from '@/stores/auth'
+import { buildTree, flattenTree, useFoldersStore } from '@/stores/folders'
+import { useLibrariesStore } from '@/stores/libraries'
 import { useOfflineStore } from '@/stores/offline'
 import { useSettingsStore } from '@/stores/settings'
 
@@ -395,6 +398,56 @@ async function saveMirror(source: DiscoverSource) {
 
 onMounted(loadDiscover)
 onBeforeUnmount(() => clearTimeout(discoverTimer))
+
+// --- Web clips (saved on change) ----------------------------------------------------------------
+
+const libraries = useLibrariesStore()
+const folders = useFoldersStore()
+const clipState = ref<'idle' | 'saved' | 'error'>('idle')
+const clipError = ref<string | null>(null)
+let clipTimer: ReturnType<typeof setTimeout> | undefined
+
+onMounted(async () => {
+  if (!libraries.loaded) await libraries.load().catch(() => {})
+  await Promise.all(libraries.items.map((l) => folders.load(l.id).catch(() => {})))
+})
+
+/** Every library, then each of its folders indented: `"<library>:<folder or empty>"`. */
+const clipDestinations = computed(() =>
+  libraries.items.flatMap((l) => [
+    { value: `${l.id}:`, label: l.name },
+    ...flattenTree(buildTree(folders.list(l.id))).map((n) => ({
+      value: `${l.id}:${n.folder.id}`,
+      label: [l.name, ...folders.pathOf(l.id, n.folder.id).map((f) => f.name)].join(' / '),
+    })),
+  ]),
+)
+const clipDestination = computed(() => {
+  const c = settings.data?.clips
+  return c?.library_id ? `${c.library_id}:${c.folder_id ?? ''}` : ''
+})
+
+async function setClips(patch: Partial<ClipsSettings>) {
+  if (!settings.data) return
+  const before = { ...settings.data.clips }
+  settings.data.clips = { ...before, ...patch } // optimistic
+  try {
+    await settings.update({ clips: patch })
+    clipState.value = 'saved'
+    clipError.value = null
+  } catch (e) {
+    if (settings.data) settings.data.clips = before
+    clipError.value = (e as Error).message
+    clipState.value = 'error'
+  }
+  clearTimeout(clipTimer)
+  clipTimer = setTimeout(() => clipState.value === 'saved' && (clipState.value = 'idle'), 1800)
+}
+
+function setClipDestination(value: string) {
+  const [lib, folder] = value.split(':')
+  setClips({ library_id: lib ? Number(lib) : null, folder_id: folder ? Number(folder) : null })
+}
 
 // --- Metadata (saved on change) -----------------------------------------------------------------
 
@@ -975,6 +1028,76 @@ async function disablePassword() {
           danger
           :action="doRemoveSource"
         />
+      </section>
+
+      <section v-if="settings.data" id="clips" class="settings-section" aria-labelledby="clips-h">
+        <div class="section-lead">
+          <h2 id="clips-h" class="font-display text-[22px] font-normal">
+            Web clips
+            <InfoTip
+              label="About web clips"
+              text="Add books › From the web, or Share › Alexandria on Android, turns an article into an EPUB: its text, figures, code, tables, notes and links, without menus or ads. Alexandria downloads the page itself, so paywalled, logged-in and JavaScript-only pages can't be clipped."
+            />
+          </h2>
+          <span
+            class="mt-1 block text-[13px] transition-opacity duration-200"
+            :class="[clipState === 'error' ? 'text-danger' : 'text-ink-muted', clipState === 'idle' ? 'opacity-0' : 'opacity-100']"
+            aria-live="polite"
+          >
+            {{ clipState === 'error' ? clipError : 'Saved' }}
+          </span>
+        </div>
+
+        <div class="flex min-w-0 flex-[999_1_420px] flex-col gap-1 px-5">
+          <label for="clip-destination" class="label-caps flex items-center">
+            Shared links go to
+            <InfoTip
+              label="About the destination"
+              text="Where links shared from another app land. In Add books, clips go where the dialog's Into says."
+            />
+          </label>
+          <select
+            id="clip-destination"
+            class="field font-display text-[16px]"
+            :value="clipDestination"
+            @change="setClipDestination(($event.target as HTMLSelectElement).value)"
+          >
+            <option value="">{{ libraries.items[0] ? `The first library (${libraries.items[0].name})` : 'The first library' }}</option>
+            <option v-for="d in clipDestinations" :key="d.value" :value="d.value">{{ d.label }}</option>
+          </select>
+
+          <div class="mt-3 flex min-h-11 items-center gap-3">
+            <input
+              id="clip-ai"
+              type="checkbox"
+              class="h-[18px] w-[18px] accent-accent"
+              :checked="settings.data.clips.ai_select"
+              @change="setClips({ ai_select: ($event.target as HTMLInputElement).checked })"
+            />
+            <label for="clip-ai" class="flex-1 cursor-pointer text-[14px]">
+              Choose the article with the text model
+              <span v-if="!settings.data.ai.text.configured" class="ml-1.5 text-[12px] text-ink-muted">needs a text model</span>
+            </label>
+            <InfoTip
+              label="About AI selection"
+              text="The text model sees an outline of the page (a line per paragraph, heading, image or code block) and picks the ones that belong to the article. It never rewrites the text: the book is built from the page itself. A few thousand tokens per clip; without a text model, a built-in heuristic chooses."
+            />
+          </div>
+          <div class="flex min-h-11 items-center gap-3">
+            <input
+              id="clip-auto"
+              type="checkbox"
+              class="h-[18px] w-[18px] accent-accent"
+              :checked="settings.data.clips.auto_submit"
+              @change="setClips({ auto_submit: ($event.target as HTMLInputElement).checked })"
+            />
+            <label for="clip-auto" class="flex-1 cursor-pointer text-[14px]">Clip shared links without asking</label>
+            <InfoTip
+              label="About sharing"
+              text="On Android, install Alexandria to the home screen, then use Share › Alexandria in any app. With this on, the link is clipped at once; off, you can change the destination first. iPhone and iPad can't share to web apps: copy the link and use Add books › From the web."
+            />
+          </div>
+        </div>
       </section>
 
       <section id="offline" class="settings-section" aria-labelledby="offline-h">

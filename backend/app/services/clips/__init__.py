@@ -12,6 +12,7 @@ from app.models import Book, Job, Library
 from app.schemas import ACTIVE_JOB_STATUSES, BookSource, ClipRequest
 from app.services import folders as folder_service
 from app.services import jobs as job_service
+from app.services import settings as settings_service
 from app.services.errors import Invalid, NotFound
 from app.services.worker import Worker
 
@@ -47,22 +48,40 @@ def _active(session: Session, library_id: int, ref_url: str) -> Job | None:
     )
 
 
+def destination(session: Session, req: ClipRequest) -> tuple[int, int | None]:
+    """The request's library and folder, else Settings › Web clips, else the first library."""
+    if req.library_id is not None:
+        if session.get(Library, req.library_id) is None:
+            raise NotFound("Library not found")
+        folder_service.get_in_library(session, req.library_id, req.folder_id)
+        return req.library_id, req.folder_id
+    prefs = settings_service.clips_settings(session)
+    if prefs.library_id is not None:
+        return prefs.library_id, prefs.folder_id
+    first = session.scalar(select(Library.id).order_by(Library.id).limit(1))
+    if first is None:
+        raise Invalid("Create a library first")
+    return first, None
+
+
 def enqueue_clip(
     session: Session, worker: Worker, req: ClipRequest
-) -> tuple[Job | None, int | None, Job | None]:
-    """``(queued job, existing book id, job already on its way)``; exactly one is set."""
+) -> tuple[Job | None, int | None, Job | None, tuple[int, int | None]]:
+    """``(queued job, existing book id, job already on its way, (library, folder))``.
+
+    Exactly one of the first three is set.
+    """
     try:
         url = check_url(req.url)
         ref_url = normalize_url(url)
     except ValueError as exc:
         raise Invalid(str(exc)) from exc
-    if session.get(Library, req.library_id) is None:
-        raise NotFound("Library not found")
-    folder_service.get_in_library(session, req.library_id, req.folder_id)
-    if not req.again and (book_id := existing_book(session, req.library_id, ref_url)) is not None:
-        return None, book_id, None
-    if (running := _active(session, req.library_id, ref_url)) is not None:
-        return None, None, running
+    library_id, folder_id = destination(session, req)
+    where = (library_id, folder_id)
+    if not req.again and (book_id := existing_book(session, library_id, ref_url)) is not None:
+        return None, book_id, None, where
+    if (running := _active(session, library_id, ref_url)) is not None:
+        return None, None, running, where
     job = job_service.enqueue(
         session,
         worker,
@@ -70,15 +89,15 @@ def enqueue_clip(
         payload={
             "url": url,
             "ref_url": ref_url,
-            "library_id": req.library_id,
-            "folder_id": req.folder_id,
+            "library_id": library_id,
+            "folder_id": folder_id,
             "again": req.again,
             "title": url,
             "site": host_label(url),
             "format": "epub",
         },
     )
-    return job, None, None
+    return job, None, None, where
 
 
 def book_source(ref: str | None) -> BookSource | None:

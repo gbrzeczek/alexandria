@@ -46,6 +46,9 @@ class Settings(BaseSettings):
     clip_max_page_mb: int = 10
     clip_max_images: int = 60
     clip_max_image_total_mb: int = 40
+    # AI selection (7b): one call plus one retry per clip.
+    clip_ai_max_tokens: int = 40_000
+    clip_ai_max_input_tokens: int = 24_000
 
     # Metadata enrichment (SPEC §3.4). ENRICH_ON_UPLOAD queues an ``enrich`` job per new book.
     enrich_on_upload: bool = True

@@ -1,8 +1,7 @@
 # Design: Web clips — save a web article into Alexandria as an EPUB
 
-Status: **7a implemented** (the pipeline without AI, Add books › From the web); 7b (AI selection,
-Settings › Web clips) and 7c (Android share target) are not built yet. The settled behaviour is in
-`SPEC.md` §3.11, which wins where the two differ. Changes made while building 7a:
+Status: **implemented** (7a, 7b and 7c). The settled behaviour is in `SPEC.md` §3.11, which wins
+where the two differ. Changes made while building it:
 
 - Readability is Alexandria's own (`services/clips/blocks.py`, the classic container scoring over
   the numbered blocks) rather than a library: the AI step needs the same block ids, and a library's
@@ -13,7 +12,13 @@ Settings › Web clips) and 7c (Android share target) are not built yet. The set
 - SVG is not supported yet: inline `<svg>` is removed, and an SVG image falls back to its alt text.
 - `POST /clips` answers `200 {status: "in_progress", job}` for a link already on its way, beside
   `exists`, so the dialog can follow that job.
-- Until Settings › Web clips exists (7b), the destination always comes from the request.
+- `POST /clips` answers with the destination it used (`library_id`, `folder_id`), since a shared
+  link names none.
+- The outline lists 20 blocks on each side of readability's span, and the model's answer
+  is parsed from the first JSON object in the reply (providers differ on `response_format`).
+- The model's metadata is recorded as `ai` after ingest, so the page's own values keep
+  `provider:web`.
+- "Clip again" adds a new book beside the old one (the old one is not replaced).
 - The EPUB's pages sit at the package root (next to `style/` and `images/`): ebooklib writes a
   page's stylesheet link as given, so pages in a subfolder lost their CSS.
 
@@ -105,7 +110,7 @@ Every way in sends only a **URL**; the server downloads the page.
 Thin, as the AGENTS.md invariants require. It uses the normal session auth (`require_auth`).
 
 1. Validate: `url` is http(s), at most 2,048 characters, with no credentials. The destination is
-   `library_id` / `folder_id` from the body (7b: else Settings › Web clips).
+   `library_id` / `folder_id` from the body, else Settings › Web clips, else the first library.
 2. **Duplicate check:** normalise the URL (lowercase host, drop the fragment and the usual tracking
    parameters `utm_*`, `fbclid`, `gclid`, `mc_*`, `ref`). If the library already holds
    `source_ref = web:<normalised URL>` and `again` is not set, return
@@ -307,7 +312,7 @@ did not find, and its values rank as `ai`, below what the page itself declared.
 |---|---|
 | `books.source_ref` | gains the form `web:<normalised URL>` (no schema change); book details show "From <site>" linking to the URL |
 | `jobs.type` | adds `clip` (fetch lane) |
-| `settings` | 7b: `clips`: `{library_id, folder_id, ai_select: true, auto_submit: true}` |
+| `settings` | `clips`: `{library_id, folder_id, ai_select: true, auto_submit: true}` |
 
 No migration is needed.
 
@@ -318,12 +323,12 @@ No migration is needed.
   unknown library; `422` for a non-http(s) URL, one with credentials, or a foreign folder.
 - `GET /jobs/{id}` for a `clip` job carries the `result` of §4.2; `GET /jobs` items carry the page
   title once known (else the URL).
-- 7b: `GET/PATCH /settings` gains `clips`.
+- `GET/PATCH /settings` gains `clips`.
 
 ## 8. Configuration (env)
 
-`CLIP_MAX_PAGE_MB` (10), `CLIP_MAX_IMAGES` (60), `CLIP_MAX_IMAGE_TOTAL_MB` (40); 7b adds
-`CLIP_AI_MAX_TOKENS` (40,000) and `CLIP_AI_MAX_INPUT_TOKENS` (24,000).
+`CLIP_MAX_PAGE_MB` (10), `CLIP_MAX_IMAGES` (60), `CLIP_MAX_IMAGE_TOTAL_MB` (40),
+`CLIP_AI_MAX_TOKENS` (40,000), `CLIP_AI_MAX_INPUT_TOKENS` (24,000).
 
 ## 9. Testing
 

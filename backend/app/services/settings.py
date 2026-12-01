@@ -20,6 +20,8 @@ from app.schemas import (
     AIProfilePatch,
     AISettingsOut,
     AITestRequest,
+    ClipsSettingsOut,
+    ClipsSettingsPatch,
     ConnectionTestOut,
     KindleSettingsOut,
     KindleSettingsPatch,
@@ -226,6 +228,52 @@ def _patch_kindle(session: Session, patch: KindleSettingsPatch) -> None:
     _put_json(session, "kindle", data)
 
 
+def clips_settings(session: Session) -> ClipsSettingsOut:
+    """Web clips preferences (key ``clips``); a deleted library or folder reads as unset."""
+    from app.models import Folder, Library
+
+    data = _get_json(session, "clips", {}) or {}
+    library_id = data.get("library_id")
+    folder_id = data.get("folder_id")
+    if library_id is not None and session.get(Library, library_id) is None:
+        library_id = folder_id = None
+    if folder_id is not None:
+        folder = session.get(Folder, folder_id)
+        if folder is None or folder.library_id != library_id:
+            folder_id = None
+    return ClipsSettingsOut(
+        library_id=library_id,
+        folder_id=folder_id,
+        ai_select=bool(data.get("ai_select", True)),
+        auto_submit=bool(data.get("auto_submit", True)),
+    )
+
+
+def _patch_clips(session: Session, patch: ClipsSettingsPatch) -> None:
+    from app.models import Folder, Library
+    from app.services.errors import Invalid
+
+    fields = patch.model_dump(exclude_unset=True)
+    data = dict(_get_json(session, "clips", {}) or {})
+    if "library_id" in fields:
+        if fields["library_id"] is not None and session.get(Library, fields["library_id"]) is None:
+            raise Invalid("Library not found")
+        data["library_id"] = fields["library_id"]
+        if "folder_id" not in fields:
+            data["folder_id"] = None  # a folder belongs to the old library
+    if "folder_id" in fields:
+        folder_id = fields["folder_id"]
+        if folder_id is not None:
+            folder = session.get(Folder, folder_id)
+            if folder is None or folder.library_id != data.get("library_id"):
+                raise Invalid("That folder is not in the chosen library")
+        data["folder_id"] = folder_id
+    for name in ("ai_select", "auto_submit"):
+        if fields.get(name) is not None:
+            data[name] = bool(fields[name])
+    _put_json(session, "clips", data)
+
+
 def read(session: Session, box: SecretBox) -> SettingsOut:
     return SettingsOut(
         ai=AISettingsOut(
@@ -234,6 +282,7 @@ def read(session: Session, box: SecretBox) -> SettingsOut:
         metadata=metadata_settings(session),
         smtp=_smtp_out(session, box),
         kindle=kindle_settings(session),
+        clips=clips_settings(session),
     )
 
 
@@ -264,6 +313,8 @@ def update(session: Session, box: SecretBox, patch: SettingsPatch) -> SettingsOu
         _patch_smtp(session, box, patch.smtp)
     if patch.kindle is not None:
         _patch_kindle(session, patch.kindle)
+    if patch.clips is not None:
+        _patch_clips(session, patch.clips)
     session.commit()
     return read(session, box)
 

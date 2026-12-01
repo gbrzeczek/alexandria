@@ -36,6 +36,8 @@ const router = createRouter({
       meta: { fullscreen: true },
     },
     { path: '/discover', name: 'discover', component: () => import('@/views/DiscoverView.vue') },
+    // The installed app's share target (manifest `share_target`): ?title=&text=&url=
+    { path: '/share', name: 'share', component: () => import('@/views/ShareView.vue') },
     { path: '/kindle', name: 'kindle', component: () => import('@/views/KindleView.vue') },
     { path: '/jobs', name: 'jobs', component: () => import('@/views/JobsView.vue') },
     { path: '/settings', name: 'settings', component: () => import('@/views/SettingsView.vue') },

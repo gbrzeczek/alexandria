@@ -9,7 +9,7 @@ import {
 } from 'reka-ui'
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
-import { booksApi, kindleApi, type BookDetail, type BookUpdate, type ConvertMode, type SendLog } from '@/api'
+import { booksApi, clipsApi, kindleApi, type BookDetail, type BookUpdate, type ConvertMode, type SendLog } from '@/api'
 import AppIcon from '@/components/AppIcon.vue'
 import BookCover from '@/components/BookCover.vue'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
@@ -44,6 +44,27 @@ const id = computed(() => Number(route.params.id))
 const error = ref<string | null>(null)
 const editing = ref(false)
 const detail = computed<BookDetail | null>(() => books.details.get(id.value) ?? null)
+
+// --- Web clips: clip the page again (a new book, next to this one) --------------------------
+
+const reclip = ref<{ state: 'idle' | 'sending' | 'queued' | 'error'; message: string | null }>({
+  state: 'idle',
+  message: null,
+})
+watch(id, () => (reclip.value = { state: 'idle', message: null }))
+
+async function clipAgain() {
+  const d = detail.value
+  if (!d?.source?.url || !d.source.ref.startsWith('web:')) return
+  reclip.value = { state: 'sending', message: null }
+  try {
+    const res = await clipsApi.clip({ url: d.source.url, library_id: d.library_id, folder_id: d.folder_id, again: true })
+    if (res.job) jobs.upsert(res.job)
+    reclip.value = { state: 'queued', message: null }
+  } catch (e) {
+    reclip.value = { state: 'error', message: (e as Error).message }
+  }
+}
 // Grid summary renders title and cover instantly while the detail loads.
 const summary = computed(() => detail.value ?? books.byId.get(id.value) ?? null)
 const library = computed(() => (summary.value ? libraries.byId(summary.value.library_id) : null))
@@ -619,6 +640,26 @@ function back() {
                 {{ detail.source.label }}
               </a>
               <template v-else>{{ detail.source.label }}</template>
+              <template v-if="detail.source.ref.startsWith('web:') && detail.source.url">
+                <button
+                  v-if="reclip.state === 'idle' || reclip.state === 'error'"
+                  type="button"
+                  class="link ml-3 text-[15px]"
+                  @click="clipAgain"
+                >
+                  Clip again
+                </button>
+                <span v-else-if="reclip.state === 'sending'" class="ml-3 text-ink-muted">Clipping…</span>
+                <span v-else class="ml-3 text-ink-muted">
+                  Added as a new book when done ·
+                  <RouterLink :to="{ name: 'jobs' }" class="link text-[15px]">Jobs</RouterLink>
+                </span>
+                <InfoTip
+                  label="About clipping again"
+                  text="Downloads the page again and adds it as a new book, so you can compare and remove the old one. Useful after the article was updated."
+                />
+                <span v-if="reclip.state === 'error'" class="mt-0.5 block text-[12px] text-danger">{{ reclip.message }}</span>
+              </template>
             </dd>
           </template>
           <template v-if="detail.also_in.length">
