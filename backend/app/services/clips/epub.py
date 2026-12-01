@@ -19,8 +19,7 @@ p, li, dd, dt, blockquote, figcaption, td, th { line-height: 1.4; }
 h1, h2, h3, h4 { line-height: 1.25; page-break-after: avoid; }
 h2 { margin: 1.4em 0 .5em; }
 h3, h4 { margin: 1.2em 0 .4em; }
-p { margin: 0; text-indent: 0; }
-p + p { text-indent: 1.2em; }
+p { margin: 0 0 .55em; text-indent: 0; }
 ul, ol { margin: .5em 0 .6em; padding-left: 1.4em; }
 li { margin: 0 0 .2em; }
 blockquote { margin: .8em 1.5em; font-style: italic; }
