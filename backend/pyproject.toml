@@ -46,6 +46,7 @@ ignore = ["B008"]
 "app/services/sanitizer.py" = ["RUF001", "RUF002", "RUF003"]
 "app/services/converter/*" = ["RUF001", "RUF002", "RUF003"]
 "app/services/metadata/*" = ["RUF001", "RUF002", "RUF003"]
+"app/services/clips/*" = ["RUF001", "RUF002", "RUF003"]
 "tests/*" = ["RUF001", "RUF002", "RUF003"]
 
 [tool.pytest.ini_options]

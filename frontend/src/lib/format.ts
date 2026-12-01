@@ -58,6 +58,7 @@ const JOB_TYPES: Record<string, string> = {
   compress: 'Compress',
   fetch: 'Download',
   catalog_sync: 'Catalogue',
+  clip: 'Web clip',
 }
 
 export function jobTypeLabel(type: string): string {

@@ -16,7 +16,7 @@ from app.core.crypto import SecretBox, load_or_create_key
 from app.core.db import Database
 from app.core.migrate import upgrade_to_head
 from app.services import auth as auth_service
-from app.services import discover, enrichment, sending
+from app.services import clips, discover, enrichment, sending
 from app.services.conversion import JOB_TYPE, ConvertHandler
 from app.services.converter.llm import default_factory
 from app.services.discover.catalog import CATALOG_SYNC, CatalogSyncHandler, Scheduler
@@ -103,7 +103,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     fetch_worker.register(CATALOG_SYNC, app.state.catalog_handler)
     app.state.fetch_handler = FetchHandler(db, storage, settings, app.state.metadata_http, worker)
     fetch_worker.register(FETCH, app.state.fetch_handler)
-    assert set(discover.JOB_TYPES) == set(fetch_worker.handlers)
+    app.state.clip_handler = clips.ClipHandler(
+        db, storage, settings, app.state.metadata_http, worker
+    )
+    fetch_worker.register(clips.CLIP, app.state.clip_handler)
+    assert set(discover.JOB_TYPES) | set(clips.JOB_TYPES) == set(fetch_worker.handlers)
     app.state.lanes = Lanes(worker, fetch_worker)
     app.state.discover_scheduler = Scheduler(
         db, fetch_worker, timedelta(days=settings.discover_sync_interval_days)

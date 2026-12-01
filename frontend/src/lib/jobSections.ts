@@ -14,6 +14,7 @@ export interface JobSections {
 function subject(j: Job): string | null {
   if (j.type === 'fetch') return `${j.payload.library_id}:${j.payload.entry_id}`
   if (j.type === 'catalog_sync') return String(j.payload.source)
+  if (j.type === 'clip') return `${j.payload.library_id}:${j.payload.ref_url}`
   return j.asset_id === null ? null : String(j.asset_id)
 }
 const key = (j: Job) => `${j.type}:${subject(j) ?? `job${j.id}`}`

@@ -42,6 +42,11 @@ class Settings(BaseSettings):
     fetch_concurrency: int = 1
     discover_sync_interval_days: int = 7
 
+    # Web clips (SPEC §3.11): limits on what one clip downloads.
+    clip_max_page_mb: int = 10
+    clip_max_images: int = 60
+    clip_max_image_total_mb: int = 40
+
     # Metadata enrichment (SPEC §3.4). ENRICH_ON_UPLOAD queues an ``enrich`` job per new book.
     enrich_on_upload: bool = True
     metadata_timeout_seconds: float = 8.0

@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<title>How SQLite's WAL works | Example Blog</title>
+<meta property="og:site_name" content="Example Blog">
+<meta property="og:title" content="How SQLite's WAL works | Example Blog">
+<meta property="og:image" content="/media/wal-cover.png">
+<meta name="description" content="A tour of write-ahead logging in SQLite.">
+<link rel="canonical" href="https://blog.example.com/posts/wal?utm_source=rss">
+<link rel="stylesheet" href="/site.css">
+<script type="application/ld+json">
+{"@context": "https://schema.org", "@graph": [
+  {"@type": "WebSite", "name": "Example Blog"},
+  {"@type": "BlogPosting", "headline": "How SQLite's WAL works",
+   "author": [{"@type": "Person", "name": "Jane Doe"}, {"@type": "Person", "name": "John Roe"}],
+   "datePublished": "2024-05-02T09:00:00+02:00",
+   "publisher": {"@type": "Organization", "name": "Example Blog"}}
+]}
+</script>
+<style>.share{display:flex}</style>
+</head>
+<body class="layout">
+<div id="cookie-banner" class="cookie-consent">We use cookies. <button>Accept</button></div>
+<header class="site-header">
+  <nav class="menu"><ul><li><a href="/">Home</a></li><li><a href="/archive">Archive</a></li><li><a href="/about">About</a></li></ul></nav>
+</header>
+<main>
+<article class="post h-entry">
+  <h1 class="post-title">How SQLite's WAL works</h1>
+  <div class="share-buttons"><a href="https://twitter.com/share">Share on Twitter</a> <a href="https://facebook.com/share">Share on Facebook</a></div>
+  <div class="post-content">
+    <p>Write-ahead logging changes how SQLite commits a transaction. Instead of copying the original pages to a rollback journal, new pages are appended to a separate file, the WAL, and readers keep reading the database file, untouched, until a checkpoint moves the pages back.<sup id="fnref1"><a href="#fn1">1</a></sup></p>
+    <p>This post follows one write from the moment it starts until a checkpoint, with the C functions involved and a look at the <code>wal-index</code>, the shared-memory file that lets readers find the newest copy of a page.</p>
+    <h2>The read path</h2>
+    <p>A reader first takes a snapshot: it remembers the last valid frame in the WAL, called mxFrame, and from then on ignores anything written after it. That is what gives each reader a consistent view, even while a writer keeps appending.</p>
+    <div class="highlight"><pre class="chroma"><code class="language-c" data-lang="c"><span class="kt">int</span> <span class="nf">sqlite3WalBeginReadTransaction</span><span class="p">(</span><span class="n">Wal</span> <span class="o">*</span><span class="n">pWal</span><span class="p">,</span> <span class="kt">int</span> <span class="o">*</span><span class="n">pChanged</span><span class="p">){</span>
+  <span class="k">if</span><span class="p">(</span> <span class="n">pWal</span><span class="o">-&gt;</span><span class="n">readLock</span> <span class="o">&lt;</span> <span class="mi">0</span> <span class="o">&amp;&amp;</span> <span class="n">x</span> <span class="p">){</span>
+    <span class="k">return</span> <span class="n">SQLITE_BUSY</span><span class="p">;</span>   <span class="c1">// keep the    spacing</span>
+  <span class="p">}</span>
+<span class="p">}</span></code></pre><button class="copy">Copy</button></div>
+    <figure>
+      <img src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" data-src="/media/wal-layout.png" data-srcset="/media/wal-layout-small.png 400w, /media/wal-layout.png 1200w" alt="WAL file layout" width="1200" height="800">
+      <figcaption>Figure 1: frames and the wal-index.</figcaption>
+    </figure>
+    <h2>Checkpoints</h2>
+    <p>A checkpoint copies frames from the WAL back into the database file, oldest first, but only up to the frame the oldest reader still needs. Run it too rarely and the WAL grows; run it too eagerly and it fights readers for locks.</p>
+    <table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre>1
+2</pre></div></td><td class="code"><div class="highlight"><pre><span class="k">PRAGMA</span> wal_checkpoint(TRUNCATE);
+<span class="k">PRAGMA</span> journal_mode;</pre></div></td></tr></table>
+    <p>The table below lists the checkpoint modes and what each one waits for.</p>
+    <table>
+      <thead><tr><th>Mode</th><th>Waits for readers</th></tr></thead>
+      <tbody><tr><td>PASSIVE</td><td>No</td></tr><tr><td>FULL</td><td>Yes</td></tr></tbody>
+    </table>
+    <img src="/pixel.gif" width="1" height="1" alt="">
+    <p>Read more in the <a href="https://www.sqlite.org/wal.html">official documentation</a>, or see <a href="/posts/journal">my earlier post on rollback journals</a>.</p>
+    <aside class="newsletter-signup"><p>Subscribe to the newsletter to get new posts by email, every week, for free.</p></aside>
+  </div>
+  <section class="footnotes">
+    <ol><li id="fn1"><p>The WAL file is named after the database with a <code>-wal</code> suffix. <a href="#fnref1">↩</a></p></li></ol>
+  </section>
+</article>
+<aside class="related-posts">
+  <h3>Related posts</h3>
+  <ul><li><a href="/posts/a">Indexes in SQLite</a></li><li><a href="/posts/b">Vacuum explained</a></li></ul>
+</aside>
+</main>
+<footer class="site-footer"><p>© 2024 Example Blog. <a href="/privacy">Privacy</a></p></footer>
+<script>window.analytics = true;</script>
+</body>
+</html>

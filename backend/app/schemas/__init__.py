@@ -670,3 +670,22 @@ class DiscoverFetchRequest(BaseModel):
     entry_id: int
     folder_id: int | None = None
     format: str | None = Field(default=None, max_length=16)
+
+
+# --- Web clips (SPEC §3.11) ----------------------------------------------------------------
+
+
+class ClipRequest(BaseModel):
+    url: str = Field(max_length=4096)
+    library_id: int
+    folder_id: int | None = None
+    # Clip again even though the library already holds this article.
+    again: bool = False
+
+
+class ClipResponse(BaseModel):
+    # ``queued``: a new clip job; ``exists``: the library already holds it (``book_id``);
+    # ``in_progress``: the same link is already being clipped into this library (``job``).
+    status: Literal["queued", "exists", "in_progress"]
+    job: JobDetail | None = None
+    book_id: int | None = None

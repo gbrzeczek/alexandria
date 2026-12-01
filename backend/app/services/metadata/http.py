@@ -168,19 +168,42 @@ class PoliteClient:
             s.commit()
         return Response(r.status_code, body)
 
-    def get_image(self, url: str, *, max_bytes: int = 15 * 1024 * 1024) -> bytes:
+    def get_image(
+        self,
+        url: str,
+        *,
+        max_bytes: int = 15 * 1024 * 1024,
+        headers: dict[str, str] | None = None,
+        provider: str | None = None,
+        interval: float = 0.0,
+    ) -> bytes:
         """Download an image (not cached). Raises :class:`FetchError` with a readable reason.
 
-        Redirects are followed by hand (at most 4) so every hop passes the host check.
+        Redirects are followed by hand (at most 4) so every hop passes the host check. With a
+        ``provider``, requests are spaced by ``interval`` seconds like :meth:`get`.
         """
+        if provider is None:
+            return self._get_image(url, max_bytes, headers)
+        lock = self._wait_turn(provider, interval)
+        try:
+            return self._get_image(url, max_bytes, headers)
+        finally:
+            self._last[provider] = self.clock()
+            lock.release()
+
+    def _get_image(self, url: str, max_bytes: int, headers: dict[str, str] | None) -> bytes:
         try:
             for _ in range(5):
                 if self.check_host is not None:
                     self.check_host(url)
                 elif not url.startswith(("http://", "https://")):
                     raise FetchError("Only http:// and https:// image links work")
+                self.requests.append(url)
                 with self._client.stream(
-                    "GET", url, headers={"Accept": "image/*"}, follow_redirects=False
+                    "GET",
+                    url,
+                    headers={"Accept": "image/*", **(headers or {})},
+                    follow_redirects=False,
                 ) as r:
                     if r.is_redirect and r.headers.get("location"):
                         url = str(r.url.join(r.headers["location"]))
@@ -198,7 +221,9 @@ class PoliteClient:
                     for chunk in r.iter_bytes():
                         size += len(chunk)
                         if size > max_bytes:
-                            raise FetchError("The image is larger than 15 MB")
+                            raise FetchError(
+                                f"The image is larger than {max_bytes // (1024 * 1024)} MB"
+                            )
                         chunks.append(chunk)
                     return b"".join(chunks)
             raise FetchError("Too many redirects")

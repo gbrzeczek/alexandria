@@ -31,7 +31,7 @@ from app.schemas import (
     SortField,
     UploadResult,
 )
-from app.services import conversion, discover, enrichment, search, sending
+from app.services import clips, conversion, discover, enrichment, search, sending
 from app.services import folders as folder_service
 from app.services import jobs as job_service
 from app.services.errors import Conflict, Invalid, NotFound, NotImplementedYet
@@ -142,7 +142,7 @@ def detail(session: Session, book_id: int) -> BookDetail:
             LibraryRef(book_id=bid, library_id=lid, library_name=name, library_slug=slug)
             for bid, lid, name, slug in siblings
         ],
-        source=discover.book_source(session, book.source_ref),
+        source=clips.book_source(book.source_ref) or discover.book_source(session, book.source_ref),
     )
 
 

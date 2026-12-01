@@ -198,6 +198,7 @@ export type JobType =
   | 'compress'
   | 'fetch'
   | 'catalog_sync'
+  | 'clip'
 export type ConvertMode = 'auto' | 'calibre' | 'ai_structured' | 'ai_agentic'
 
 export interface Job {
@@ -540,4 +541,32 @@ export interface FetchResult {
   existing_book_id: number | null
   format: string
   downloaded_from: string
+}
+
+// --- Web clips (SPEC §3.11) -------------------------------------------------------------------
+
+export interface ClipRequest {
+  url: string
+  library_id: number
+  folder_id?: number | null
+  /** Clip again even though the library already holds this article. */
+  again?: boolean
+}
+
+export interface ClipResponse {
+  /** `queued`: a new clip job; `exists`: already in the library; `in_progress`: already on its way. */
+  status: 'queued' | 'exists' | 'in_progress'
+  job: JobDetail | null
+  book_id: number | null
+}
+
+/** `result` of a finished `clip` job (`JobDetail.result` is typed for `enrich`). */
+export interface ClipResult {
+  status: 'added' | 'skipped'
+  book_id?: number | null
+  existing_book_id?: number | null
+  url: string
+  title?: string
+  images_kept?: number
+  images_failed?: number
 }

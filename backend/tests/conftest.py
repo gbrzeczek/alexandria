@@ -42,6 +42,7 @@ def use_transport(app: FastAPI, transport: httpx.BaseTransport) -> PoliteClient:
     app.state.enrich_handler.http = client
     app.state.catalog_handler.http = client
     app.state.fetch_handler.http = client
+    app.state.clip_handler.http = client
     return client
 
 

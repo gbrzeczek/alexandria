@@ -1,6 +1,7 @@
 export * from './auth'
 export * from './books'
 export * from './client'
+export * from './clips'
 export * from './discover'
 export * from './folders'
 export * from './jobs'

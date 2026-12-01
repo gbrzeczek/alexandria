@@ -1,7 +1,21 @@
 # Design: Web clips — save a web article into Alexandria as an EPUB
 
-Status: **proposed, not built.** Milestone 7. `SPEC.md` §3.11 summarises this document; once the
-feature is built, the SPEC section becomes the settled behaviour and wins where the two differ.
+Status: **7a implemented** (the pipeline without AI, Add books › From the web); 7b (AI selection,
+Settings › Web clips) and 7c (Android share target) are not built yet. The settled behaviour is in
+`SPEC.md` §3.11, which wins where the two differ. Changes made while building 7a:
+
+- Readability is Alexandria's own (`services/clips/blocks.py`, the classic container scoring over
+  the numbered blocks) rather than a library: the AI step needs the same block ids, and a library's
+  cleaned output can't be mapped back to the page's nodes.
+- Notes stay where the page had them (usually the end), linked both ways with plain in-page links;
+  no separate Notes section and no `epub:type` (see §4.6).
+- MathML is not kept: all maths becomes its TeX source (or alt text) as code (see §4.5).
+- SVG is not supported yet: inline `<svg>` is removed, and an SVG image falls back to its alt text.
+- `POST /clips` answers `200 {status: "in_progress", job}` for a link already on its way, beside
+  `exists`, so the dialog can follow that job.
+- Until Settings › Web clips exists (7b), the destination always comes from the request.
+- The EPUB's pages sit at the package root (next to `style/` and `images/`): ebooklib writes a
+  page's stylesheet link as given, so pages in a subfolder lost their CSS.
 
 ## 1. Goal
 
@@ -90,16 +104,18 @@ Every way in sends only a **URL**; the server downloads the page.
 
 Thin, as the AGENTS.md invariants require. It uses the normal session auth (`require_auth`).
 
-1. Validate: `url` is http(s), at most 2,048 characters, with no credentials. Pick the destination:
-   `library_id` / `folder_id` from the body, else Settings › Web clips, else the first library.
+1. Validate: `url` is http(s), at most 2,048 characters, with no credentials. The destination is
+   `library_id` / `folder_id` from the body (7b: else Settings › Web clips).
 2. **Duplicate check:** normalise the URL (lowercase host, drop the fragment and the usual tracking
    parameters `utm_*`, `fbclid`, `gclid`, `mc_*`, `ref`). If the library already holds
-   `source_ref = web:<normalised URL>`, or a `clip` job for it is queued or running there, and
-   `again` is not set, return `200 {status: "exists", book_id | job_id}`. A canonical URL found in
-   the page is checked later, in the job, which then ends as `skipped` with `existing_book_id`.
+   `source_ref = web:<normalised URL>` and `again` is not set, return
+   `200 {status: "exists", book_id}`; if a `clip` job for it is queued or running there, return
+   `200 {status: "in_progress", job}`. A canonical URL found in the page is checked later, in the
+   job, which then ends as `skipped` with `existing_book_id`.
 3. Enqueue a `clip` job on the **fetch lane** (network-bound, like Discover's `fetch`) with
-   `{url, library_id, folder_id, again}`, commit, `wake()`.
-4. Return `202 {status: "queued", job_id}`.
+   `{url, ref_url, library_id, folder_id, again, title, site}` (`title` starts as the URL and
+   becomes the page title once the job has read it), commit, `wake()`.
+4. Return `202 {status: "queued", job}`.
 
 ### 4.2 The `clip` job
 
@@ -162,15 +178,18 @@ Operator-facing `JobError`s, worded for the row in Add books:
   Photos are written as **JPEG** q82; images with transparency, or with few colours (diagrams,
   screenshots), as **PNG**. WebP, AVIF and GIF are converted, and an animated GIF keeps its first
   frame. Kindle does not reliably support WebP or AVIF.
-- SVG: an inline `<svg>` with text is kept as is (EPUB 3 allows it). An SVG file is kept as SVG when
-  it is self-contained (no scripts, no external references); otherwise it is dropped. Rasterising
-  SVG would need a new native dependency, so it is left out for now.
+- SVG is not supported yet: inline `<svg>` is removed with the page's other widgets, and an SVG
+  image fails to decode and falls back to its alt text. Keeping self-contained SVG (EPUB 3 allows
+  it) or rasterising it (a new native dependency) is left for later.
+- Images the page declares as at most 2×2 px are not downloaded at all.
 - A failed download becomes its caption or alt text in italics, "[Image: …]", so the text still
   reads; the job log lists it.
 - **Cover:** the lead image (JSON-LD/OG), or the first kept image if it is at least 600 px wide, fit
   into the cover box over parchment with the title below it. Otherwise a **generated cover**: the
   title in EB Garamond over the site name, oxblood on parchment, rendered by Pillow from a bundled
-  TTF. It is installed with `covers.install`, source `generated`.
+  font (the app's two EB Garamond WOFF2 subsets, Latin and Latin Extended, copied into
+  `app/assets/fonts/`; each character is drawn with the subset that has it). It is installed with
+  `covers.install`, source `provider:web` with a picture and `generated` without.
 
 ### 4.5 Code, tables, math
 
@@ -183,17 +202,18 @@ Operator-facing `JobError`s, worded for the row in Add books:
 - Inline `<code>`, `<kbd>` and `<samp>` are kept.
 - Tables are kept with their header rows; layout tables (one cell per row, or nested layout) are
   unwrapped.
-- Math: MathML is kept. MathJax/KaTeX output is replaced by its TeX source from the
-  `annotation[encoding="application/x-tex"]` element, set as code. This is not pretty, but it is
-  exact.
+- Math: MathJax (v2 `script[type^="math/tex"]`, v3 `mjx-container`), KaTeX and plain MathML are
+  replaced by their TeX source (the `annotation[encoding="application/x-tex"]` element, else the
+  `alttext`, else the text), set as `<code class="tex">`, or `<pre class="tex">` in display mode.
+  This is not pretty, but it is exact, and e-readers render MathML unevenly.
 
 ### 4.6 References
 
-- **Footnotes:** a link to an in-page anchor whose target sits in a notes list (`<ol>` or `<section>`
-  with `footnotes`/`references`/`notes` in its class or role, `role="doc-endnotes"`, Wikipedia's
-  `.reflist`) becomes an EPUB 3 note reference (`epub:type="noteref"`) to an endnote
-  (`epub:type="endnote"`) in a **Notes** section, with a back link. Kindle shows these as pop-up
-  footnotes.
+- **Footnotes:** in-page links survive when their target was kept (the target's `id` stays, other
+  ids are dropped), so a note marker links to its note and the note's "↩" links back. Notes stay
+  where the page had them, usually at the end. A notes list readability did not pick (outside the
+  article container) is kept anyway when the kept text links into it. A long article split into
+  parts gets its links rewritten to the part that holds the target.
 - **Links:** kept as links in the text. A **Links** section at the end lists each distinct external
   link once with its full address, numbered in order of first use, because a link can't be
   followed on an e-ink Kindle. Links to the same page, to share buttons or to `javascript:` are
@@ -287,23 +307,23 @@ did not find, and its values rank as `ai`, below what the page itself declared.
 |---|---|
 | `books.source_ref` | gains the form `web:<normalised URL>` (no schema change); book details show "From <site>" linking to the URL |
 | `jobs.type` | adds `clip` (fetch lane) |
-| `settings` | `clips`: `{library_id, folder_id, ai_select: true, auto_submit: true}` |
+| `settings` | 7b: `clips`: `{library_id, folder_id, ai_select: true, auto_submit: true}` |
 
-No migration is needed beyond seeding the `clips` setting default.
+No migration is needed.
 
 ## 7. API (`/api/v1`)
 
-- `POST /clips` `{url, library_id?, folder_id?, again?}` (session auth) → `202 {status: "queued",
-  job_id}`; `200 {status: "exists", book_id | job_id}`; `422` for a non-http(s) URL, one with
-  credentials, an unknown library or a foreign folder.
+- `POST /clips` `{url, library_id, folder_id?, again?}` (session auth) → `202 {status: "queued",
+  job}`; `200 {status: "exists", book_id}`; `200 {status: "in_progress", job}`; `404` for an
+  unknown library; `422` for a non-http(s) URL, one with credentials, or a foreign folder.
 - `GET /jobs/{id}` for a `clip` job carries the `result` of §4.2; `GET /jobs` items carry the page
   title once known (else the URL).
-- `GET/PATCH /settings` gains `clips`.
+- 7b: `GET/PATCH /settings` gains `clips`.
 
 ## 8. Configuration (env)
 
-`CLIP_AI_MAX_TOKENS` (40,000), `CLIP_AI_MAX_INPUT_TOKENS` (24,000), `CLIP_MAX_PAGE_MB` (10),
-`CLIP_MAX_IMAGES` (60), `CLIP_MAX_IMAGE_TOTAL_MB` (40).
+`CLIP_MAX_PAGE_MB` (10), `CLIP_MAX_IMAGES` (60), `CLIP_MAX_IMAGE_TOTAL_MB` (40); 7b adds
+`CLIP_AI_MAX_TOKENS` (40,000) and `CLIP_AI_MAX_INPUT_TOKENS` (24,000).
 
 ## 9. Testing
 
@@ -326,7 +346,7 @@ No migration is needed beyond seeding the `clips` setting default.
 - `POST /clips`: URL normalisation, duplicate → `200 exists` (book and in-flight job), `again`,
   `422`s.
 - End to end with `drain()` on the fetch lane: a book in the right library and folder, `source_ref`,
-  cover, title page, Notes and Links sections; the EPUB passes the sanitizer unchanged.
+  cover, title page, notes and the Links page; every stylesheet and image reference resolves.
 - Frontend: From the web (Paste with and without clipboard access, several URLs, duplicate and
   failure rows) and `/share` parameter parsing (`url` vs. `text`).
 

@@ -406,6 +406,7 @@ onActivated(() => {
         :folder-id="folderId"
         :pending="pendingFiles"
         @added="onBookAdded"
+        @clipped="onBookAdded"
       />
       <SendDialog v-model:open="sendState.open" :books="sendBooks" :library-id="library.id" @sent="announce" />
       <MoveCopyDialog
