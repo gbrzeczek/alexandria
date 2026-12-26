@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Restore an encrypted SQLite + .secret_key archive into the Alexandria data volume:
 #
-#   deploy/scripts/restore.sh <backup.tar.gz.age> <age-identity-key>
+#   scripts/restore.sh <backup.tar.gz.age> <age-identity-key>
 #
 # Decrypts first (so a wrong key fails before stopping Alexandria), then stops Alexandria,
 # replaces alexandria.db (removing stale -wal/-shm) and .secret_key, and starts Alexandria again.

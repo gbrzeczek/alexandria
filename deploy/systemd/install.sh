@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Install and enable the backup and healthcheck systemd timers on the server:
-#   sudo /opt/apps/alexandria/deploy/systemd/install.sh deploy
+#   sudo /opt/apps/alexandria-prod/current/systemd/install.sh deploy
 set -euo pipefail
 
 [[ $EUID -eq 0 ]] || { echo "run with sudo" >&2; exit 1; }

@@ -12,7 +12,8 @@ db_only=0
 
 ping="$(env_value BACKUP_PING_URL)"
 on_err() {
-  local rc=$?
+  local rc=$? # first, before anything resets it
+  [[ -z "${tmp_file-}" ]] || rm -f "$tmp_file"
   log "backup failed (exit $rc)"
   ping_url "$ping" /fail
   exit "$rc"
@@ -31,7 +32,6 @@ today="$(date -u +%Y-%m-%d)"
 month="$(date -u +%Y-%m)"
 daily_file="$backup_dir/daily/alexandria-db-${today}.tar.gz.age"
 tmp_file="${daily_file}.tmp.$$"
-trap 'rm -f "$tmp_file"; on_err' ERR
 
 log "snapshotting SQLite + .secret_key and encrypting"
 # Snapshot SQLite via Python's online backup API inside the running container and stream tar.gz
