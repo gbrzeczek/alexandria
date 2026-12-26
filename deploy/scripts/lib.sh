@@ -2,8 +2,6 @@
 # shellcheck shell=bash
 
 DEPLOY_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-# shellcheck disable=SC2034 # used by scripts that source this file
-REPO_DIR="$(cd "$DEPLOY_DIR/.." && pwd)"
 ENV_FILE="${ENV_FILE:-$DEPLOY_DIR/.env}"
 DATA_VOLUME="${DATA_VOLUME:-alexandria-prod_alexandria_data}"
 

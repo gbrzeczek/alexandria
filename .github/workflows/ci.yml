@@ -58,7 +58,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: shellcheck -x -P deploy/scripts deploy/scripts/*.sh deploy/systemd/install.sh
+      - run: shellcheck -x -s bash -P deploy deploy/hooks/*
       - name: Production compose config
+        env:
+          IMAGE_TAG: ci
         run: docker compose -f deploy/docker-compose.prod.yml config -q
 
   release:
@@ -68,5 +71,6 @@ jobs:
     permissions:
       contents: read
       packages: write
+      id-token: write # Tailscale federation in homelab-actions
     uses: ./.github/workflows/deploy.yml
     secrets: inherit
