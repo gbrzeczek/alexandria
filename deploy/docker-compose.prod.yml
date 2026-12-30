@@ -34,6 +34,12 @@ services:
           - alexandria
     volumes:
       - alexandria_data:/data
+    # Nightly backup by homelab-backup (gbrzeczek/homelab, backup/README.md): the database, the
+    # book files and .secret_key.
+    labels:
+      homelab.backup.sqlite: /data/alexandria.db
+      homelab.backup.paths: /data
+      homelab.backup.exclude: /data/tmp
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health', timeout=4)"]
       interval: 30s
