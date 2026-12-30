@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Install and enable the backup and healthcheck systemd timers on the server:
+# Install and enable the healthcheck systemd timer on the server:
 #   sudo /opt/apps/alexandria-prod/current/systemd/install.sh deploy
 set -euo pipefail
 
@@ -18,5 +18,5 @@ for src in "$unit_dir"/alexandria-*.service "$unit_dir"/alexandria-*.timer; do
 done
 
 systemctl daemon-reload
-systemctl enable --now alexandria-backup.timer alexandria-healthcheck.timer
+systemctl enable --now alexandria-healthcheck.timer
 systemctl list-timers 'alexandria-*' --no-pager

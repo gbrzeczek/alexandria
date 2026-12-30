@@ -58,7 +58,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: shellcheck -x -P deploy/scripts deploy/scripts/*.sh deploy/systemd/install.sh
-      - run: shellcheck -x -s bash -P deploy deploy/hooks/*
       - name: Production compose config
         env:
           IMAGE_TAG: ci

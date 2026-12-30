@@ -16,14 +16,14 @@ On every push to `main`, `ci.yml` runs the backend/frontend tests and the `deplo
 1. Build and push `ghcr.io/gbrzeczek/alexandria:<sha>` and `:latest`.
 2. Join the tailnet as `tag:ci` through Tailscale workload identity federation and log in over Tailscale SSH. The repository stores no Tailscale or SSH credentials.
 3. Ship `deploy/` plus a generated `.env` to `/opt/apps/alexandria-prod/current/`; the deploy before it moves to `previous/`.
-4. Run `hooks/pre-up`: a pre-migration SQLite backup, only when `AGE_RECIPIENT` is set. If it fails, the deploy stops and nothing changes.
+4. Back up the library with `homelab-backup` ([below](#backups)). If that fails, the deploy stops and nothing changes.
 5. Run `docker compose up -d --wait`. If the container isn't healthy within 180 s, roll back to `previous/`. A rollback restores the image, not the database: after a failed deploy that included a migration, restore the pre-migration backup too.
 
 **The app name is `alexandria-prod`, not `alexandria`.** It is the Compose project name, so the library lives in the volume `alexandria-prod_alexandria_data`. Deploying under another name would start with an empty library.
 
 ### Settings
 
-`.env` holds every variable and secret of the repository's `production` environment. Names and defaults: [`.env.prod.example`](.env.prod.example). `APP_HOST` is needed by the healthcheck timer; the rest is optional, but **without `AGE_RECIPIENT` there are no backups**.
+`.env` holds every variable and secret of the repository's `production` environment. Names and defaults: [`.env.prod.example`](.env.prod.example). `APP_HOST` is needed by the healthcheck timer; the rest is optional.
 
 ### On the server
 
@@ -34,39 +34,32 @@ docker compose -p alexandria-prod logs -f alexandria
 
 Rolling back by hand: see *On the server* in the homelab-actions README, with app `alexandria-prod` and compose file `docker-compose.prod.yml`.
 
+### Healthcheck timer
+
+Requests the app through Caddy every 5 minutes and pings `HEALTH_PING_URL`:
+
+```bash
+sudo /opt/apps/alexandria-prod/current/systemd/install.sh deploy
+```
+
 ## Backups
 
-`deploy/scripts/backup.sh` separates database security from bulk ebook storage:
-- **SQLite + `.secret_key` (encrypted):** snapshots `/data/alexandria.db` via Python's online `sqlite3.Connection.backup()` API inside the running container, streams `alexandria.db` + `.secret_key` straight into `age -r "$AGE_RECIPIENT"` (14 daily + 6 monthly retention locally and in `$RCLONE_REMOTE/db/`).
-- **`/data/files/` (incremental copy, unencrypted):** copies new content-addressed ebook/cover hashes to `$RCLONE_REMOTE/files/` using an ephemeral `rclone/rclone` container mounting `alexandria_data` read-only. Copy-only (never deletes remote files if the local disk is wiped).
+The server's shared [homelab-backup](https://github.com/gbrzeczek/homelab/blob/main/backup/README.md) service backs up the database, the book files and `.secret_key`, encrypted, to Cloudflare R2: nightly and before each deploy. It reads the `homelab.backup.*` labels in `docker-compose.prod.yml`, so Alexandria has no backup code or credentials. It keeps about three months, tests a restore every 30 days, and alerts when a backup fails.
 
-To turn backups on:
-
-1. In the `production` environment set `AGE_RECIPIENT`, `RCLONE_REMOTE`, `R2_ENDPOINT`, `R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY`, then deploy. Without the R2 values, only the database is backed up, and only to the server's own disk.
-2. On `debianhome`, install `age` and `rclone`, and create the backup directory:
-   ```bash
-   sudo apt install age rclone
-   sudo install -d -o deploy -g deploy -m 700 /var/backups/alexandria
-   ```
-   Do this before the deploy in step 1: from then on `hooks/pre-up` runs a backup, and a failing backup stops the deploy.
-3. Enable the nightly backup and 5-minute healthcheck timers:
-   ```bash
-   sudo /opt/apps/alexandria-prod/current/systemd/install.sh deploy
-   ```
-4. Run one now and check it arrived:
-   ```bash
-   sudo systemctl start alexandria-backup.service
-   sudo -u deploy /opt/apps/alexandria-prod/current/scripts/r2.sh lsf r2:alexandria-backups/db/daily
-   ```
+```bash
+sudo docker exec homelab-backup homelab-backup status                # last backup and restore test
+sudo docker exec homelab-backup homelab-backup run alexandria-prod   # back up now
+sudo docker exec homelab-backup homelab-backup test alexandria-prod  # restore test; production is untouched
+```
 
 ## Restore
 
-```bash
-sudo -iu deploy
-cd /opt/apps/alexandria-prod/current
-scripts/restore.sh /var/backups/alexandria/daily/<file>.tar.gz.age /dev/shm/backup.key
-```
-To restore `/data/files/` from R2 into a fresh volume:
-```bash
-scripts/r2.sh copy r2:alexandria-backups/files /tmp/alexandria-files
-```
+1. Back up the current state (`run alexandria-prod`, above), then get the backup you want. `list alexandria-prod` shows the IDs; without one, `export` takes the newest:
+   ```bash
+   umask 077; mkdir restore && cd restore
+   sudo docker exec homelab-backup homelab-backup export alexandria-prod <id> | tar -x
+   ```
+   The database copy is under `alexandria-files/sqlite-snapshots/`, everything else under `alexandria-files/data/`.
+2. `sudo docker compose -p alexandria-prod stop alexandria`.
+3. In the volume, replace `/data/alexandria.db`, delete any `alexandria.db-wal` and `alexandria.db-shm`, and replace `/data/files` and `/data/.secret_key`. Everything must be owned by `1000:1000`, and `.secret_key` have mode 600.
+4. `sudo docker compose -p alexandria-prod start alexandria`.
