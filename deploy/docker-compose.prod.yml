@@ -34,8 +34,8 @@ services:
           - alexandria
     volumes:
       - alexandria_data:/data
-    # Nightly backup by homelab-backup (gbrzeczek/homelab, backup/README.md): the database, the
-    # book files and .secret_key.
+    # Backed up nightly and before each deploy by homelab-backup (gbrzeczek/homelab,
+    # backup/README.md): the database, the book files and .secret_key.
     labels:
       homelab.backup.sqlite: /data/alexandria.db
       homelab.backup.paths: /data
