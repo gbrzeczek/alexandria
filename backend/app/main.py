@@ -11,6 +11,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.types import Scope
 
 from app.api.router import api_router
+from app.core import telemetry
 from app.core.config import Settings, get_settings
 from app.core.crypto import SecretBox, load_or_create_key
 from app.core.db import Database
@@ -163,3 +164,4 @@ def _mount_spa(app: FastAPI, static_dir: Path) -> None:
 
 
 app = create_app()
+telemetry.start(app)

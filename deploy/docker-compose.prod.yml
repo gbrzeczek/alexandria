@@ -23,6 +23,9 @@ services:
       ALEXANDRIA_DATA_DIR: /data
       ALEXANDRIA_AUTH_MODE: ${ALEXANDRIA_AUTH_MODE:-}
       ALEXANDRIA_WORKER_CONCURRENCY: ${ALEXANDRIA_WORKER_CONCURRENCY:-1}
+      # Logs, traces and metrics for monitor.gbrzeczek.dev (gbrzeczek/homelab, telemetry/).
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+      OTEL_RESOURCE_ATTRIBUTES: "service.version=${IMAGE_TAG}"
       FORWARDED_ALLOW_IPS: "127.0.0.1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
     # Loopback only, for debugging on the server.
     ports:
