@@ -21,6 +21,7 @@ from typing import Protocol
 from sqlalchemy import select, text, update
 from sqlalchemy.orm import Session
 
+from app.core import telemetry
 from app.core.db import Database
 from app.models import Job, utcnow
 from app.schemas import JobStatus
@@ -256,36 +257,18 @@ class Worker:
         with self.db.sessionmaker() as s:
             job = s.get(Job, job_id)
             assert job is not None
-            handler = self.handlers[job.type]
+            job_type = job.type
+            handler = self.handlers[job_type]
             payload = json.loads(job.payload_json or "{}")
         work_dir = self.tmp_dir / f"job-{job_id}"
         running = RunningJob(job_id, payload, work_dir, self.db, self._stop)
         with self._running_lock:
             self._running[job_id] = running
 
-        status, error = JobStatus.succeeded, None
-        try:
-            shutil.rmtree(work_dir, ignore_errors=True)
-            work_dir.mkdir(parents=True, exist_ok=True)
-            running.check()
-            handler.run(running)
-        except JobCancelled:
-            status = JobStatus.cancelled
-            running.log("worker", "Cancelled")
-        except JobInterrupted:
-            status = JobStatus.queued
-            running.log("worker", "Interrupted by shutdown; will resume after restart")
-        except JobError as exc:
-            status, error = JobStatus.failed, str(exc)
-            running.log("error", error)
-        except Exception as exc:
-            status, error = JobStatus.failed, f"Unexpected error: {type(exc).__name__}: {exc}"
-            logger.exception("job %s crashed", job_id)
-            running.log("error", "".join(traceback.format_exception(exc))[-4000:])
-        finally:
-            with self._running_lock:
-                self._running.pop(job_id, None)
-            shutil.rmtree(work_dir, ignore_errors=True)
+        with telemetry.job(job_type, job_id) as span:
+            status, error = self._run_handler(handler, running)
+            if error:
+                telemetry.job_failed(span, error)
 
         with self.db.sessionmaker() as s:
             job = s.get(Job, job_id)
@@ -300,6 +283,32 @@ class Worker:
                 self._finish(s, job, status, error)
             s.commit()
             self._call_finalize(s, job)
+
+    def _run_handler(self, handler: Handler, running: RunningJob) -> tuple[JobStatus, str | None]:
+        status, error = JobStatus.succeeded, None
+        try:
+            shutil.rmtree(running.work_dir, ignore_errors=True)
+            running.work_dir.mkdir(parents=True, exist_ok=True)
+            running.check()
+            handler.run(running)
+        except JobCancelled:
+            status = JobStatus.cancelled
+            running.log("worker", "Cancelled")
+        except JobInterrupted:
+            status = JobStatus.queued
+            running.log("worker", "Interrupted by shutdown; will resume after restart")
+        except JobError as exc:
+            status, error = JobStatus.failed, str(exc)
+            running.log("error", error)
+        except Exception as exc:
+            status, error = JobStatus.failed, f"Unexpected error: {type(exc).__name__}: {exc}"
+            logger.exception("job %s crashed", running.job_id)
+            running.log("error", "".join(traceback.format_exception(exc))[-4000:])
+        finally:
+            with self._running_lock:
+                self._running.pop(running.job_id, None)
+            shutil.rmtree(running.work_dir, ignore_errors=True)
+        return status, error
 
     @staticmethod
     def _finish(s: Session, job: Job, status: JobStatus, error: str | None) -> None:
